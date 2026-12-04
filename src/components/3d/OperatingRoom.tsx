@@ -1235,29 +1235,7 @@ function OrMayoStand() {
         <boxGeometry args={[0.58, 0.005, 0.38]} />
         <meshPhysicalMaterial color="#2f6f7a" roughness={0.62} clearcoat={0.06} />
       </mesh>
-      {/* Sterile instrument layout: forceps, scissors, kidney dish */}
-      {[-0.018, 0.018].map((z) => (
-        <group key={`forceps-${z}`} position={[-0.03, 0.652, z]}>
-          <mesh rotation={[0, 0, Math.PI / 2]}>
-            <cylinderGeometry args={[0.005, 0.005, 0.3, 6]} />
-            <meshStandardMaterial color="#d7e2e5" metalness={0.92} roughness={0.17} />
-          </mesh>
-          <mesh position={[-0.17, 0, 0]} rotation={[Math.PI / 2, 0, 0]}>
-            <torusGeometry args={[0.022, 0.005, 6, 14]} />
-            <meshStandardMaterial color="#d7e2e5" metalness={0.92} roughness={0.17} />
-          </mesh>
-        </group>
-      ))}
-      {[0.22, -0.22].map((angle) => (
-        <mesh key={`scissor-${angle}`} position={[0.17, 0.655, 0.11]} rotation={[Math.PI / 2, 0, angle]}>
-          <cylinderGeometry args={[0.005, 0.005, 0.24, 6]} />
-          <meshStandardMaterial color="#d7e2e5" metalness={0.92} roughness={0.17} />
-        </mesh>
-      ))}
-      <mesh position={[0.17, 0.657, 0.02]} rotation={[Math.PI / 2, 0, 0]}>
-        <torusGeometry args={[0.022, 0.005, 6, 14]} />
-        <meshStandardMaterial color="#d7e2e5" metalness={0.92} roughness={0.17} />
-      </mesh>
+      {/* Kidney dish; the grabbable instruments are rendered by SurgicalField */}
       <mesh position={[-0.16, 0.655, 0.13]}>
         <cylinderGeometry args={[0.11, 0.085, 0.04, 18]} />
         <meshStandardMaterial color="#b9c9ce" metalness={0.9} roughness={0.2} side={THREE.DoubleSide} />

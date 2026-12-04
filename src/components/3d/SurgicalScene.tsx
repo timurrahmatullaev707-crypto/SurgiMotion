@@ -20,9 +20,8 @@ import { AnatomyAtlas } from './AnatomyModel';
 import type { AnatomySelection } from './AnatomyModel';
 import { HandModel } from './HandModel';
 import { OperatingRoom } from './OperatingRoom';
-import { ToolModel } from './Tools';
-import { TrainingObjects } from './TrainingObjects';
 import { CoordinationPatient } from './CoordinationPatient';
+import { AnaesthesiaSetup, SurgicalDrape, SurgicalInstruments } from './SurgicalField';
 
 const OR_TARGET: [number, number, number] = [0.0, 0.24, 0.05];
 
@@ -335,11 +334,11 @@ export function SurgicalScene({
                 organZoom={coordinationOrganZoom}
                 onSelectOrgan={onSelectCoordinationOrgan}
               />
-              <TrainingObjects worldRef={worldRef} />
+              <SurgicalDrape visible={coordinationView === 'external'} />
+              <AnaesthesiaSetup />
+              <SurgicalInstruments worldRef={worldRef} />
               <HandModel side="Left" worldRef={worldRef} />
               <HandModel side="Right" worldRef={worldRef} />
-              <ToolModel side="Left" worldRef={worldRef} />
-              <ToolModel side="Right" worldRef={worldRef} />
             </>
           ) : (
             <>

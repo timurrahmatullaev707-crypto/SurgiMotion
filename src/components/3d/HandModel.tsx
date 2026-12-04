@@ -79,16 +79,17 @@ function RiggedGLBHand({ side, worldRef }: { side: HandSide; worldRef: MutableRe
   const skinMat = useMemo(
     () => {
       const bump = getOrganicBumpTexture();
+      // Sterile nitrile glove: cool blue-grey, soft sheen and a fine grain.
       return new THREE.MeshPhysicalMaterial({
-        color: side === 'Left' ? '#dcad8e' : '#e2b799',
-        roughness: 0.54,
+        color: side === 'Left' ? '#a7c5ce' : '#adcbd3',
+        roughness: 0.34,
         metalness: 0.02,
-        clearcoat: 0.16,
-        clearcoatRoughness: 0.55,
-        sheen: 0.45,
-        sheenColor: new THREE.Color('#ffddc6'),
+        clearcoat: 0.52,
+        clearcoatRoughness: 0.3,
+        sheen: 0.3,
+        sheenColor: new THREE.Color('#d9f3f8'),
         bumpMap: bump,
-        bumpScale: 0.0014,
+        bumpScale: 0.0011,
         transparent: true,
         opacity: 1,
       });
@@ -244,9 +245,20 @@ function RiggedGLBHand({ side, worldRef }: { side: HandSide; worldRef: MutableRe
       <group position={[0, -0.06, 0]} rotation={alignRot} scale={3.15}>
         <primitive object={cloned} />
       </group>
-      {/* Surgical scrub wrist cuff */}
-      <mesh castShadow material={cuffMat} position={[0, -0.46, -0.02]} rotation={[0.06, 0, 0]}>
-        <cylinderGeometry args={[0.132, 0.148, 0.34, 16]} />
+      {/* Gloved forearm and rolled glove cuff, so the hand reads as a surgeon's
+          arm entering the sterile field instead of a floating palm. */}
+      <mesh castShadow material={skinMat} position={[0, -0.78, -0.05]} rotation={[0.045, 0, 0]}>
+        <cylinderGeometry args={[0.102, 0.15, 0.68, 22]} />
+      </mesh>
+      <mesh castShadow material={skinMat} position={[0, -0.44, -0.02]} rotation={[0.07, 0, 0]}>
+        <torusGeometry args={[0.132, 0.024, 10, 26]} />
+      </mesh>
+      {/* Scrub sleeve rolling over the glove cuff */}
+      <mesh castShadow material={cuffMat} position={[0, -1.15, -0.1]} rotation={[0.04, 0, 0]}>
+        <cylinderGeometry args={[0.158, 0.172, 0.4, 20]} />
+      </mesh>
+      <mesh castShadow material={cuffMat} position={[0, -0.98, -0.08]} rotation={[0.05, 0, 0]}>
+        <torusGeometry args={[0.158, 0.022, 8, 26]} />
       </mesh>
       <mesh ref={lostHalo} position={[0, -0.28, 0]} rotation={[Math.PI / 2, 0, 0]} visible={false}>
         <torusGeometry args={[0.24, 0.015, 8, 28]} />

@@ -26,7 +26,7 @@ import { CalibrationModal, DEFAULT_CALIBRATION } from './components/camera/Calib
 import { ConnectionBadge, Header } from './components/dashboard/Header';
 import { ResultsPanel } from './components/dashboard/ResultsPanel';
 import { StatusPanel } from './components/dashboard/StatusPanel';
-import { TaskPanel } from './components/dashboard/TaskPanel';
+import { SurgicalProcedurePanel } from './components/training/SurgicalProcedurePanel';
 import { WelcomeScreen } from './components/dashboard/WelcomeScreen';
 import { ControlPanel } from './components/controls/ControlPanel';
 import { TrainingHUD } from './components/training/TrainingHUD';
@@ -36,6 +36,7 @@ import { CoordinationAnatomyPanel } from './components/training/CoordinationAnat
 import { AnatomyAssistant } from './components/assistant/AnatomyAssistant';
 import { QUIZ_ORGAN_IDS } from './data/anatomy';
 import { clamp, detectHandGesture, fingerCurls, palmCenter, pinchDistance, thumbCurlAmount } from './utils/math';
+import { resetProcedure } from './simulation/procedure';
 
 const DEFAULT_LAYERS: Record<AnatomyLayerId, boolean> = {
   external: false,
@@ -230,6 +231,7 @@ export default function App() {
     // camera keeps running and the newly calibrated hands drive the session.
     setModule('coordination');
     reset();
+    resetProcedure();
     setRunning(true);
     setDemoPresentation(false);
     setMode('running');
@@ -250,6 +252,7 @@ export default function App() {
     setAutoDemo(true);
     setResults(null);
     reset();
+    resetProcedure();
     setRunning(true);
     setMode('running');
   };
@@ -274,6 +277,7 @@ export default function App() {
     setAutoDemo(false);
     setResults(null);
     reset();
+    resetProcedure();
     setRunning(true);
     setMode('running');
   };
@@ -281,6 +285,7 @@ export default function App() {
   const restart = () => {
     setResults(null);
     reset();
+    resetProcedure();
     setRunning(true);
     setMode('running');
   };
@@ -334,6 +339,7 @@ export default function App() {
     setInspectingOrgan(null);
     setCompareOrgans(null);
     if (next === 'coordination') {
+      resetProcedure();
       setRunning(true);
     }
     if (next === 'quiz') {
@@ -467,7 +473,7 @@ export default function App() {
             <div className="h-full overflow-y-auto pr-1">
               {module === 'coordination' ? (
                 <div className="space-y-3">
-                  <TaskPanel snapshot={snapshot} onReset={restart} />
+                  <SurgicalProcedurePanel />
                   <CoordinationAnatomyPanel
                     view={coordinationView}
                     selectedOrgan={coordinationOrgan}

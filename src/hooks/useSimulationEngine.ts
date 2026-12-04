@@ -16,6 +16,8 @@ import type {
   Vec3,
 } from '../types';
 import { createTrainingObjects, SIDE_TOOL, TOOL_HOMES } from '../data/training';
+import { SURGICAL_INSTRUMENTS } from '../data/surgicalInstruments';
+import { SURGICAL_PHASES, getProcedureSnapshot } from '../simulation/procedure';
 import { scoreSession } from '../simulation/scoring';
 import {
   clamp,
@@ -99,61 +101,58 @@ function makeMetrics(total: number): SessionMetrics {
 }
 
 function demoHandTarget(side: HandSide, t: number, world: WorldState): { pos: Vec3; pinch: number } {
-  const tool = world.tools[side];
-  const toolOffset = new Vector3(side === 'Left' ? -0.05 : 0.05, -0.48, 0.12);
+  const procedure = getProcedureSnapshot();
 
-  // Pick up tool first
-  if (!tool.heldBy) {
-    const atStation = dist3(
-      {
-        x: world.hands[side].position.x + toolOffset.x,
-        y: world.hands[side].position.y + toolOffset.y,
-        z: world.hands[side].position.z + toolOffset.z,
-      },
-      tool.home,
-    );
+  // After the operation both hands rest above the sterile field.
+  if (procedure.completed) {
+    const restX = side === 'Left' ? -0.42 : -0.02;
+    const restZ = side === 'Left' ? -0.06 : 0.08;
     return {
-      pos: vec(tool.home.x - toolOffset.x, tool.home.y - toolOffset.y + 0.08, tool.home.z - toolOffset.z),
-      pinch: atStation < 0.35 ? 0.25 : 1.3,
+      pos: vec(restX + Math.sin(t * 0.6) * 0.012, 0.74 + Math.cos(t * 0.7) * 0.01, restZ),
+      pinch: 1.2,
     };
   }
 
-  // Assign Left hand to Left/odd objects (0, 2) and Right hand to Right/even objects (1, 3)
-  const preferredOrder = side === 'Left' ? [0, 2, 1, 3] : [1, 3, 0, 2];
-  let activeObj: TrainingObjectState | undefined = world.objects.find((o) => o.grabbedBy === side);
-  if (!activeObj) {
-    for (const idx of preferredOrder) {
-      const candidate = world.objects[idx];
-      if (candidate && !candidate.placed && !candidate.grabbedBy) {
-        activeObj = candidate;
-        break;
-      }
-    }
-  }
-
-  if (!activeObj) {
-    const homeX = side === 'Left' ? -1.05 : 1.05;
+  // Left hand assists by steadying the field while the right hand operates.
+  if (side === 'Left') {
     return {
-      pos: vec(homeX + Math.sin(t * 0.9) * 0.25, 1.38 + Math.cos(t * 1.1) * 0.12, 0.3),
-      pinch: 1.3,
+      pos: vec(
+        -0.34 + Math.sin(t * 0.8) * 0.02,
+        0.76 + Math.cos(t * 0.9) * 0.01,
+        0.22 + Math.sin(t * 0.7) * 0.02,
+      ),
+      pinch: 1.2,
     };
   }
 
-  if (activeObj.grabbedBy !== side) {
-    const hoverPos = vec(activeObj.position.x - toolOffset.x, activeObj.position.y - toolOffset.y + 0.14, activeObj.position.z - toolOffset.z);
-    const d = dist3(tool.tip, activeObj.position);
-    return { pos: hoverPos, pinch: d < 0.32 ? 0.25 : 1.3 };
+  const phase = SURGICAL_PHASES[Math.min(procedure.phaseIndex, SURGICAL_PHASES.length - 1)];
+  const spec =
+    SURGICAL_INSTRUMENTS.find((item) => item.id === phase.instrument) ?? SURGICAL_INSTRUMENTS[0];
+
+  // Once the instrument is in the hand, carry it to the surgical field and
+  // hold the pinch while the procedure progresses.
+  if (procedure.heldId === spec.id) {
+    return {
+      pos: vec(
+        -0.12 + Math.sin(t * 1.9) * 0.018,
+        0.65 + Math.cos(t * 2.3) * 0.01,
+        Math.cos(t * 1.7) * 0.018,
+      ),
+      pinch: 0.18,
+    };
   }
 
-  // Carrying object to target along a smooth raised arc
-  const distToTarget = Math.hypot(activeObj.position.x - activeObj.target.x, activeObj.position.z - activeObj.target.z);
-  const liftY = distToTarget > 0.28 ? 0.62 : 0.08;
-  const carryPos = vec(
-    activeObj.target.x - toolOffset.x,
-    activeObj.target.y - toolOffset.y + liftY,
-    activeObj.target.z - toolOffset.z,
-  );
-  return { pos: carryPos, pinch: distToTarget < 0.18 && tool.tip.y < 0.45 ? 1.35 : 0.24 };
+  // Otherwise return to the front table and pinch the correct instrument.
+  const hand = world.hands.Right;
+  const distanceToTool = dist3(hand.position, {
+    x: spec.home[0],
+    y: spec.home[1],
+    z: spec.home[2],
+  });
+  return {
+    pos: vec(spec.home[0] + 0.015, spec.home[1] + 0.17, spec.home[2] + 0.01),
+    pinch: distanceToTool < 0.42 ? 0.18 : 1.25,
+  };
 }
 
 interface Options {

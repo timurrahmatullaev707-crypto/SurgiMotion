@@ -2,7 +2,7 @@ import { motion } from 'framer-motion';
 import { ArrowRight, Cpu, Gauge, Hand, Radio, ShieldCheck, Zap } from 'lucide-react';
 import type { MutableRefObject } from 'react';
 import type { CameraStatus, HandSide, ToolKind, TrackingFrame, UISnapshot, WorkspaceModule } from '../../types';
-import { KEY_HINTS, SIDE_LABELS, SIDE_SHORT, TOOL_LABELS, TOOL_OPTIONS } from '../../data/training';
+import { KEY_HINTS, SIDE_LABELS, SIDE_SHORT } from '../../data/training';
 import { GESTURE_LABELS } from '../../utils/math';
 import { CameraPreview } from '../camera/CameraPreview';
 
@@ -26,15 +26,12 @@ function HandCard({
   side,
   module,
   snapshot,
-  onSelectTool,
 }: {
   side: HandSide;
   module: WorkspaceModule;
   snapshot: UISnapshot;
-  onSelectTool: (side: HandSide, kind: ToolKind) => void;
 }) {
   const hand = snapshot.hands[side];
-  const tool = snapshot.tools[side];
   const accent =
     side === 'Left'
       ? { card: 'border-sky-400/30 bg-sky-400/[0.07]', icon: 'bg-sky-400/20 text-sky-300' }
@@ -61,7 +58,7 @@ function HandCard({
           <div>
             <p className="text-xs font-semibold text-white">{SIDE_LABELS[side]}</p>
             <p className="text-[10px] text-sky-300/90">
-              {hand.present ? GESTURE_LABELS[hand.gesture] : module === 'coordination' ? TOOL_LABELS[tool.kind] : 'Kutilyapti'}
+              {hand.present ? GESTURE_LABELS[hand.gesture] : 'Kutilyapti'}
             </p>
           </div>
         </div>
@@ -84,20 +81,8 @@ function HandCard({
       </div>
 
       {module === 'coordination' && (
-        <div className="mt-2 grid grid-cols-3 gap-1">
-          {TOOL_OPTIONS.map((kind) => (
-            <button
-              key={kind}
-              onClick={() => onSelectTool(side, kind)}
-              className={`rounded-md px-1.5 py-1 text-[10px] font-medium transition ${
-                tool.kind === kind
-                  ? 'bg-sky-400/25 text-sky-200 ring-1 ring-sky-400/40'
-                  : 'bg-white/[0.04] text-slate-400 hover:bg-white/10 hover:text-white'
-              }`}
-            >
-              {TOOL_LABELS[kind]}
-            </button>
-          ))}
+        <div className="mt-2 rounded-lg border border-emerald-400/20 bg-emerald-400/[0.06] px-2 py-1.5 text-[10px] leading-snug text-emerald-200">
+          Asbobni oldingi stoldan chimchilab oling va maydonda ushlab turing.
         </div>
       )}
 
@@ -110,14 +95,14 @@ function HandCard({
           />
         </div>
         <span className={`text-[10px] font-semibold ${hand.pinch ? 'text-emerald-300' : 'text-slate-500'}`}>
-          {tool.held && module === 'coordination' ? 'Asbob qo‘lda' : hand.pinch ? 'Chimchilash' : 'Ochiq'}
+          {hand.pinch ? 'Chimchilash' : 'Ochiq'}
         </span>
       </div>
     </div>
   );
 }
 
-export function StatusPanel({ module, videoRef, frameRef, status, snapshot, mirrored, onSelectTool }: Props) {
+export function StatusPanel({ module, videoRef, frameRef, status, snapshot, mirrored }: Props) {
   return (
     <div data-ui-interactive className="pointer-events-auto flex w-full flex-col gap-2.5">
       <div className="rounded-2xl border border-white/10 bg-[#07142a]/85 p-2.5 shadow-glass backdrop-blur-xl">
@@ -133,8 +118,8 @@ export function StatusPanel({ module, videoRef, frameRef, status, snapshot, mirr
       </div>
 
       <div className="flex flex-col gap-2">
-        <HandCard side="Left" module={module} snapshot={snapshot} onSelectTool={onSelectTool} />
-        <HandCard side="Right" module={module} snapshot={snapshot} onSelectTool={onSelectTool} />
+        <HandCard side="Left" module={module} snapshot={snapshot} />
+        <HandCard side="Right" module={module} snapshot={snapshot} />
       </div>
 
       {snapshot.twoHandDistance > 0 && (

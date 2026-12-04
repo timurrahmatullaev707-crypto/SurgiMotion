@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import type { AnatomyOrganId, CoordinationView } from '../../types';
 import { ANATOMY_ORGANS } from '../../data/anatomy';
 import { COORDINATION_ORGAN_IDS } from '../../data/coordination';
+import { getOrganicBumpTexture } from '../../utils/textures';
 
 /**
  * The BodyParts3D models share a large anatomical coordinate space. A single
@@ -172,19 +173,21 @@ function PatientOrgan({
   );
 }
 
-function bodyMaterial(color: string, opacity: number, roughness: number) {
+function bodyMaterial(color: string, opacity: number, roughness: number, bump?: THREE.Texture) {
   return new THREE.MeshPhysicalMaterial({
     color,
     roughness,
-    metalness: 0.02,
-    clearcoat: 0.16,
-    clearcoatRoughness: 0.5,
-    sheen: 0.38,
+    metalness: 0.01,
+    clearcoat: 0.18,
+    clearcoatRoughness: 0.48,
+    sheen: 0.4,
     sheenColor: new THREE.Color('#ffe0d1'),
     transparent: opacity < 0.999,
     opacity,
     depthWrite: opacity > 0.85,
     side: THREE.DoubleSide,
+    bumpMap: bump,
+    bumpScale: bump ? 0.0017 : 0,
   });
 }
 
@@ -193,7 +196,10 @@ function PatientBody({ view }: { view: CoordinationView }) {
   const muscles = useGLTF(ANATOMY_ORGANS.muscles.modelUrl);
   const skeleton = useGLTF(ANATOMY_ORGANS.skeleton.modelUrl);
 
-  const skinMaterial = useMemo(() => bodyMaterial('#c89578', VIEW_STYLES.external.skin, 0.58), []);
+  const skinMaterial = useMemo(
+    () => bodyMaterial('#c69272', VIEW_STYLES.external.skin, 0.62, getOrganicBumpTexture()),
+    [],
+  );
   const muscleMaterial = useMemo(() => bodyMaterial('#9f3942', VIEW_STYLES.anatomy.muscle, 0.48), []);
   const boneMaterial = useMemo(() => bodyMaterial('#e3d8c3', VIEW_STYLES.anatomy.bone, 0.6), []);
 

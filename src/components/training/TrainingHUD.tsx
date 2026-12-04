@@ -1,7 +1,6 @@
 import { AnimatePresence, motion } from 'framer-motion';
 import { AlertTriangle, Camera, Keyboard, Maximize2, Minimize2, Mouse, MousePointer2, RotateCw, Sparkles, X } from 'lucide-react';
 import type { CameraPreset, ControlMode, HandSide, UISnapshot } from '../../types';
-import { SIDE_TOOL, TOOL_LABELS } from '../../data/training';
 
 interface Props {
   snapshot: UISnapshot;
@@ -154,8 +153,7 @@ export function TrainingHUD({
         <p className="flex items-center justify-center gap-2 text-[11px] text-slate-300">
           <MousePointer2 size={13} className="shrink-0 text-sky-400" />
           <span>
-            <strong className="text-white">CHAP</strong> chimchilash — <span className="text-sky-200">{TOOL_LABELS[snapshot.tools.Left.kind || SIDE_TOOL.Left]}</span> ·{' '}
-            <strong className="text-white">O‘NG</strong> chimchilash — <span className="text-violet-200">{TOOL_LABELS[snapshot.tools.Right.kind || SIDE_TOOL.Right]}</span> · asboblarni bemor ustida boshqaring
+            <strong className="text-white">CHAP / O‘NG</strong> qo‘l — chimchilab asbobni oling · operatsiya maydonida ushlab turing
           </span>
         </p>
       </div>
