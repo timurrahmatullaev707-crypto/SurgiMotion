@@ -1,0 +1,24 @@
+# SurgiMotion 3D — Rivojlantirish Jarayoni (Development Progress)
+
+- [x] **1-bosqich: Loyiha tahlili va arxitektura auditi**
+  - Mavjud `package.json`, TypeScript sozlamalari, MediaPipe Worker va 3D komponentlar tahlil qilindi.
+  - Chap/o‘ng qo‘l ko‘zguli koordinatalar, `palmRoll` burchagi va `metrics.total` xatolari tuzatildi.
+  - Vite 7 ES-module Worker `/wasm/vision_wasm_internal.js` yuklash xatosi Blob loader orqali hal qilindi (`landmarkerSession.ts` va `vite.config.ts`).
+- [x] **2-bosqich: Haqiqiy litsenziyalangan 3D modellar integratsiyasi**
+  - BodyParts3D (CC BY 4.0) / OrganUI (MIT) asosidagi 12 ta anatomik GLB (`skeleton`, `muscles`, `brain`, `heart`, `vessels`, `lungs`, `esophagus`, `liver`, `stomach`, `intestines`, `kidneys`, `bladder`) `public/models/anatomy/` ichiga yuklandi va manifest koordinatalari bo‘yicha joylashtirildi.
+  - W3C WebXR Input Profiles (MIT) skeletli qo‘l modellari (`left.glb`, `right.glb`) `public/models/hands/` ichiga yuklandi.
+- [x] **3-bosqich: 3D Anatomiya Laboratoriyasi va Fiziologik Animatsiya**
+  - 8 ta anatomik qatlam (**Tashqi tana**, **Mushaklar**, **Skelet**, **Yurak-qon tomir**, **Nafas olish**, **Hazm qilish**, **Siydik chiqarish**, **Markaziy asab tizimi**).
+  - **Ingichka ichak** va **Yo‘g‘on ichak** alohida tanlanadigan va ajratiladigan organlar sifatida ajratildi.
+  - Real vaqtli kesma tekisligi (`Sagittal`, `Frontal`, `Gorizontal`), yonma-yon **3D Taqqoslash**, **Tekshiruv maydoni**, yurak urishi, nafas olish hamda instanced qon oqimi vizualizatsiyasi qo‘shildi.
+  - **“A’zoni topish mashqi”** interaktiv bilim sinovi joriy qilindi.
+- [x] **4-bosqich: Real vaqtli ikki qo‘l kuzatuvi va skeletli qo‘l animatsiyasi**
+  - MediaPipe Hand Landmarker Web Worker + GPU/CPU delegate + asosiy oqim zaxirasi sozlandi.
+  - 5 ta barmoq zanjiri uchun oldinga kinematika, 5 xil ishora (`pinch`, `open`, `point`, `fist`, `neutral`), 3D organlarni raycast orqali tanlash va UI menyuni ishora bilan boshqarish qo‘shildi.
+- [x] **5-bosqich: Yagona Tibbiy Operatsiya Muhiti, Asboblar va Fizika**
+  - Kafel pol, shkaf, tibbiy displey, jonli EKG/SpO2 monitori, patnislar va protsessual PBR teksturalar (`textures.ts`) barcha modullarda qo‘llanildi.
+  - Noinvaziv ta’limiy tibbiy asboblar: `Pinset`, `Tibbiy qaychi`, `Tibbiy qisqich`, `Tekshiruv zondi` va halqa ko‘chirish mashqi yaratildi.
+- [x] **6-bosqich: Ta’limiy AI Yordamchi, Demo Day Rejimi va Hujjatlar**
+  - Kalitsiz lokal yordamchi, 10 bosqichli Demo Day taqdimoti, to‘liq ekran va o‘zbekcha UI yakunlandi.
+- [x] **7-bosqich: Tekshiruv va yig‘ilish**
+  - `npm run typecheck`, `npm run build`, GLB/HTTP va matematika/anatomiya birlik tekshiruvlari bajarildi.
