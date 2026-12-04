@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useEffect, useMemo, useState } from 'react';
 import { useGLTF } from '@react-three/drei';
 import { SkeletonUtils } from 'three-stdlib';
 import * as THREE from 'three';
@@ -303,35 +303,10 @@ export function CoordinationPatient({
 }: CoordinationPatientProps) {
   const organsVisible = view !== 'external';
   const handleSelect = onSelectOrgan ?? (() => {});
-  const bodyRef = useRef<THREE.Group>(null);
-
-  useEffect(() => {
-    (window as unknown as { __coordMounted?: number }).__coordMounted =
-      ((window as unknown as { __coordMounted?: number }).__coordMounted ?? 0) + 1;
-    const timer = window.setTimeout(() => {
-      if (!bodyRef.current) {
-        (window as unknown as { __coordBox?: unknown }).__coordBox = 'no-ref';
-        return;
-      }
-      const info = { children: bodyRef.current.children.length, meshes: 0, skinned: 0, names: [] as string[] };
-      bodyRef.current.traverse((obj) => {
-        if ((obj as THREE.Mesh).isMesh) info.meshes += 1;
-        if ((obj as THREE.SkinnedMesh).isSkinnedMesh) info.skinned += 1;
-        if (obj.name && info.names.length < 12) info.names.push(obj.name);
-      });
-      const box = new THREE.Box3().setFromObject(bodyRef.current);
-      (window as unknown as { __coordBox?: unknown }).__coordBox = {
-        info,
-        min: box.min.toArray().map((n) => (Number.isFinite(n) ? +n.toFixed(3) : String(n))),
-        max: box.max.toArray().map((n) => (Number.isFinite(n) ? +n.toFixed(3) : String(n))),
-      };
-    }, 4000);
-    return () => window.clearTimeout(timer);
-  }, [view]);
 
   return (
     <>
-      <group ref={bodyRef} position={PATIENT_POSITION} rotation={SUPINE_ROTATION}>
+      <group position={PATIENT_POSITION} rotation={SUPINE_ROTATION}>
         <group scale={PATIENT_SCALE}>
           <Suspense fallback={null}>
             <PatientBody view={view} />

@@ -28,7 +28,7 @@ export function palmCenter(lm: Landmark[]): Vec3 {
   return { x: x / ids.length, y: y / ids.length, z: z / ids.length };
 }
 
-/** 2D/3D angle at joint b between segments ab and bc; 0 = straight, PI = fully folded. */
+/** Angle at joint b between segments ab and bc; PI = straight, 0 = fully folded. */
 export function jointAngle(a: Landmark, b: Landmark, c: Landmark): number {
   const v1x = a.x - b.x;
   const v1y = a.y - b.y;
@@ -55,7 +55,14 @@ export function fingerCurls(lm: Landmark[]): [number, number, number, number] {
     const folded = dist2(lm[tip], lm[0]);
     const pipAngle = jointAngle(lm[mcp], lm[pip], lm[dip]);
     const dipAngle = jointAngle(lm[pip], lm[dip], lm[tip]);
-    const angular = clamp((pipAngle * 0.65 + dipAngle * 0.45) / 2.2, 0, 1);
+    // jointAngle() returns 0 for a fully folded joint and PI when the finger is
+    // straight, so invert it before mapping to a [0,1] curl. This keeps an open
+    // palm straight and only the bent fingers curled, instead of curling all.
+    const angular = clamp(
+      ((Math.PI - pipAngle) * 0.65 + (Math.PI - dipAngle) * 0.45) / 1.9,
+      0,
+      1,
+    );
     const shortening = clamp(1 - folded / Math.max(straight * 0.92, 1e-4), -0.1, 1);
     return clamp(Math.max(shortening, angular), 0, 1);
   }) as [number, number, number, number];
