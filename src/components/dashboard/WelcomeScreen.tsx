@@ -1,20 +1,20 @@
 import { motion } from 'framer-motion';
-import { Camera, ChevronRight, Hand, Keyboard, Layers, Presentation, ScanLine, ShieldCheck, Sparkles, Waves } from 'lucide-react';
+import { Camera, ChevronRight, Hand, Keyboard, Layers, ShieldCheck, Sparkles, Stethoscope, Waves } from 'lucide-react';
 
 interface Props {
   onAnatomy: () => void;
   onCamera: () => void;
-  onPresentation: () => void;
+  onClinical: () => void;
   onManual: () => void;
 }
 
 const FEATURES = [
   { icon: Layers, title: '3D Inson Anatomiyasi', text: '7 ta tizim: skelet, mushaklar, yurak, o‘pka, miya, jigar, oshqozon va buyraklar' },
-  { icon: ScanLine, title: '21 nuqta qo‘l kuzatuvi', text: 'MediaPipe Hand Landmarker bilan ikkala qo‘l va barmoqlar real vaqtda aniqlanadi' },
+  { icon: Stethoscope, title: '5 klinik holat', text: 'Tashxis, vitallar, davolash yo‘li va bosqichma-bosqich operatsiya' },
   { icon: ShieldCheck, title: 'To‘liq maxfiylik', text: 'Video faqat qurilmangizda qayta ishlanadi, serverga yuborilmaydi' },
 ];
 
-export function WelcomeScreen({ onAnatomy, onCamera, onPresentation, onManual }: Props) {
+export function WelcomeScreen({ onAnatomy, onCamera, onClinical, onManual }: Props) {
   return (
     <motion.div
       initial={{ opacity: 0 }}
@@ -40,7 +40,8 @@ export function WelcomeScreen({ onAnatomy, onCamera, onPresentation, onManual }:
               3D inson anatomiyasi va <span className="bg-gradient-to-r from-sky-300 to-cyan-300 bg-clip-text text-transparent">real vaqtli qo‘l kuzatuvi</span> bitta platformada
             </h2>
             <p className="mt-3 max-w-2xl text-sm leading-relaxed text-slate-400">
-              Ilmiy asoslangan 3D a’zolar atlasini o‘rganing, veb-kamera orqali ikkala qo‘lingiz bilan asboblarni boshqaring va “Ikki qo‘l koordinatsiyasi” mashqini bajaring.
+              Ilmiy asoslangan 3D a’zolar atlasini o‘rganing, klinik holatni tashxislang va
+              veb-kamera orqali ikkala qo‘lingiz bilan bosqichma-bosqich operatsiyani bajaring.
             </p>
           </div>
         </div>
@@ -65,13 +66,14 @@ export function WelcomeScreen({ onAnatomy, onCamera, onPresentation, onManual }:
             <p className="mt-1 text-[11px] leading-relaxed text-slate-400">Skelet, mushaklar, ichki a’zolar, qon aylanishi</p>
           </button>
 
-          <button onClick={onPresentation} className="group rounded-2xl border border-white/10 bg-white/[0.03] p-4 text-left transition hover:border-violet-400/40 hover:bg-violet-400/10">
+          <button onClick={onClinical} className="group rounded-2xl border border-rose-400/35 bg-rose-400/10 p-4 text-left transition hover:border-rose-300/60 hover:bg-rose-400/20">
             <div className="flex items-center justify-between">
-              <div className="grid h-10 w-10 place-items-center rounded-xl bg-violet-400/15 text-violet-200"><Presentation size={20} /></div>
-              <ChevronRight size={18} className="text-slate-500 transition group-hover:translate-x-1" />
+              <div className="grid h-10 w-10 place-items-center rounded-xl bg-rose-400/20 text-rose-200"><Stethoscope size={20} /></div>
+              <ChevronRight size={18} className="text-rose-300/60 transition group-hover:translate-x-1" />
             </div>
-            <p className="mt-3 text-sm font-bold text-white">Demo Day taqdimoti</p>
-            <p className="mt-1 text-[11px] leading-relaxed text-slate-400">Yo‘naltirilgan 10 bosqichli taqdimot</p>
+            <p className="mt-3 text-sm font-bold text-white">Klinik amaliyot</p>
+            <p className="mt-1 text-[11px] leading-relaxed text-slate-400">Tashxis · davolash yo‘li · 5 ta operatsiya</p>
+            <p className="mt-2 inline-block rounded-md bg-rose-400/20 px-2 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-rose-200">Yangi</p>
           </button>
 
           <button onClick={onManual} className="group rounded-2xl border border-white/10 bg-white/[0.03] p-4 text-left transition hover:border-emerald-400/40 hover:bg-emerald-400/10">

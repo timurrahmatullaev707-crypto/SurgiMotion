@@ -1,60 +1,83 @@
 import { motion } from 'framer-motion';
 import {
   Activity,
+  AlertTriangle,
+  ArrowRight,
   CheckCircle2,
-  Circle,
   Crosshair,
   Hand,
   HeartPulse,
+  Lock,
   RotateCcw,
   Scissors,
   ShieldCheck,
+  Stethoscope,
 } from 'lucide-react';
-import { SURGICAL_PHASES, resetProcedure, useProcedureSnapshot } from '../../simulation/procedure';
-
-const VITALS = [
-  { label: 'HR', value: '72', unit: 'bpm', color: '#34d399' },
-  { label: 'SpO₂', value: '98', unit: '%', color: '#38bdf8' },
-  { label: 'BP', value: '118/76', unit: 'mmHg', color: '#fbbf24' },
-  { label: 'Temp', value: '36.6', unit: '°C', color: '#f472b6' },
-];
+import {
+  SURGICAL_PHASES,
+  getActiveCase,
+  getCaseById,
+  resetProcedure,
+  useProcedureSnapshot,
+} from '../../simulation/procedure';
 
 export function SurgicalProcedurePanel() {
   const procedure = useProcedureSnapshot();
-  const currentPhase = SURGICAL_PHASES[Math.min(procedure.phaseIndex, SURGICAL_PHASES.length - 1)];
+  const clinicalCase = getCaseById(procedure.caseId) ?? getActiveCase();
+  const phases = SURGICAL_PHASES;
+  const phaseCount = Math.max(1, phases.length);
+  const currentPhase = phases[Math.min(procedure.phaseIndex, phaseCount - 1)];
+  const assist = procedure.assist;
+  const arming = assist?.phase === 'arming';
   const overallProgress = procedure.completed
     ? 100
-    : ((procedure.phaseIndex + procedure.progress / 100) / SURGICAL_PHASES.length) * 100;
+    : ((procedure.phaseIndex + procedure.progress / 100) / phaseCount) * 100;
+  const donePhases = procedure.completed ? phases : phases.slice(0, procedure.phaseIndex);
+  const remaining = procedure.completed ? 0 : Math.max(0, phaseCount - procedure.phaseIndex - 1);
+  const stepNumber = Math.min(procedure.phaseIndex + 1, phaseCount);
 
   return (
     <div
       data-ui-interactive
+      data-clinical-case={clinicalCase.id}
+      data-procedure-status={procedure.status}
+      data-procedure-completed={procedure.completed ? '1' : '0'}
+      data-procedure-phase={procedure.phaseIndex}
+      data-procedure-progress={Math.round(procedure.progress)}
+      data-procedure-held={procedure.heldLabel ?? ''}
       className="pointer-events-auto rounded-2xl border border-white/10 bg-[#07142a]/88 p-4 shadow-glass backdrop-blur-xl"
     >
       <div className="flex items-start gap-3">
-        <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-emerald-400/15 text-emerald-300">
-          <Activity size={18} />
+        <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-rose-400/15 text-rose-300">
+          <Stethoscope size={18} />
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-2">
-            <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-emerald-300/80">
-              Operatsiya jarayoni
+            <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-rose-300/80">
+              Klinik operatsiya
             </p>
             <span className="flex items-center gap-1 rounded-full border border-emerald-400/30 bg-emerald-400/10 px-1.5 py-0.5 text-[8px] font-bold uppercase tracking-wider text-emerald-300">
               <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" /> Live
             </span>
           </div>
-          <h2 className="truncate text-sm font-bold text-white">Umumiy xirurgik yordam</h2>
-          <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
-            Bemor narkoz ostida. Asbobni chimchilab oling va operatsiya maydonida ishlang.
-          </p>
+          <h2 className="truncate text-sm font-bold text-white">{clinicalCase.disease}</h2>
+          <p className="mt-0.5 truncate text-[11px] text-slate-400">{clinicalCase.operation}</p>
         </div>
       </div>
 
-      {/* Anaesthesia vitals */}
+      {/* Case vitals */}
       <div className="mt-3 grid grid-cols-4 gap-1.5">
-        {VITALS.map((vital) => (
-          <div key={vital.label} className="rounded-lg border border-white/[0.07] bg-white/[0.025] p-1.5 text-center">
+        {clinicalCase.vitals.map((vital) => (
+          <div
+            key={vital.label}
+            className={`rounded-lg border p-1.5 text-center ${
+              vital.state === 'danger'
+                ? 'border-rose-400/30 bg-rose-400/[0.08]'
+                : vital.state === 'warn'
+                  ? 'border-amber-400/25 bg-amber-400/[0.06]'
+                  : 'border-white/[0.07] bg-white/[0.025]'
+            }`}
+          >
             <p className="flex items-center justify-center gap-1 text-[8px] font-semibold uppercase tracking-wider text-slate-500">
               <HeartPulse size={8} style={{ color: vital.color }} /> {vital.label}
             </p>
@@ -68,11 +91,10 @@ export function SurgicalProcedurePanel() {
 
       <div className="mt-3 flex items-center justify-between text-[10px]">
         <span className="flex items-center gap-1.5 text-slate-300">
-          <Crosshair size={12} className="text-emerald-400" /> Operatsiya bosqichi
+          <Crosshair size={12} className="text-sky-400" /> Yo‘l-yo‘riq
         </span>
         <span className="font-mono font-semibold text-white">
-          {Math.min(procedure.phaseIndex + (procedure.completed ? 0 : 1), SURGICAL_PHASES.length)}/
-          {SURGICAL_PHASES.length}
+          {Math.min(stepNumber, phaseCount)}/{phaseCount}
         </span>
       </div>
       <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-white/10">
@@ -83,43 +105,155 @@ export function SurgicalProcedurePanel() {
         />
       </div>
 
-      <div className="mt-3 space-y-1.5">
-        {SURGICAL_PHASES.map((phase, index) => {
-          const done = procedure.completed || index < procedure.phaseIndex;
-          const active = !procedure.completed && index === procedure.phaseIndex;
-          return (
+      {/* The current step is revealed alone; the next one only appears after
+          this one is finished. This keeps the trainee focused on one action. */}
+      {!procedure.completed && currentPhase && (
+        <motion.div
+          key={currentPhase.id}
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.28 }}
+          className="mt-3 rounded-xl border border-sky-400/35 bg-sky-400/[0.08] p-2.5"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <p className="flex items-center gap-1.5 text-[9px] font-semibold uppercase tracking-wider text-sky-300">
+              <ArrowRight size={10} /> {stepNumber}-qadam · {currentPhase.label}
+            </p>
+            <span className="rounded-full bg-sky-400/15 px-1.5 py-0.5 text-[8px] font-semibold text-sky-200">
+              {currentPhase.instrumentLabel}
+            </span>
+          </div>
+          <p className="mt-1.5 text-[11px] font-medium leading-snug text-white">
+            {currentPhase.instruction}
+          </p>
+          <p className="mt-1 text-[10px] leading-snug text-slate-400">{currentPhase.detail}</p>
+
+          <div className="mt-2 grid gap-1.5">
+            <div className="flex items-start gap-1.5 rounded-lg bg-white/[0.03] px-2 py-1.5">
+              <Scissors size={11} className="mt-0.5 shrink-0 text-sky-300" />
+              <p className="text-[9px] leading-snug text-slate-300">
+                <span className="font-semibold text-slate-200">Kerakli asbob:</span>{' '}
+                {currentPhase.instrumentLabel} — uni chimchilab oling.
+              </p>
+            </div>
+            <div className="flex items-start gap-1.5 rounded-lg bg-white/[0.03] px-2 py-1.5">
+              <ShieldCheck size={11} className="mt-0.5 shrink-0 text-emerald-300" />
+              <p className="text-[9px] leading-snug text-slate-300">
+                <span className="font-semibold text-slate-200">Nega muhim:</span>{' '}
+                {currentPhase.rationale}
+              </p>
+            </div>
+            <div className="flex items-start gap-1.5 rounded-lg bg-amber-400/[0.06] px-2 py-1.5">
+              <AlertTriangle size={11} className="mt-0.5 shrink-0 text-amber-300" />
+              <p className="text-[9px] leading-snug text-amber-100/90">
+                <span className="font-semibold text-amber-200">Xavf:</span> {currentPhase.risk}
+              </p>
+            </div>
+          </div>
+        </motion.div>
+      )}
+
+      {procedure.completed && (
+        <div className="mt-3 rounded-xl border border-emerald-400/35 bg-emerald-400/10 p-2.5">
+          <p className="flex items-center gap-1.5 text-[9px] font-semibold uppercase tracking-wider text-emerald-300">
+            <CheckCircle2 size={11} /> Operatsiya yakunlandi
+          </p>
+          <p className="mt-1 text-[11px] leading-snug text-emerald-100">
+            {clinicalCase.operation} muvaffaqiyatli bajarildi. Bemor barqaror.
+          </p>
+        </div>
+      )}
+
+      {/* Automatic in-cavity action: the hand is frozen against tremor and the
+          instrument finishes the movement by itself in a close-up view. While
+          the tool is arming, the same card explains the pre-lock cue. */}
+      {assist && (
+        <div
+          data-procedure-assist={assist.toolId}
+          data-procedure-assist-correct={assist.correct ? '1' : '0'}
+          data-procedure-assist-phase={assist.phase}
+          data-procedure-assist-progress={Math.round(assist.progress * 100)}
+          className={`mt-3 rounded-xl border p-2.5 ${
+            arming
+              ? 'border-amber-400/45 bg-amber-400/[0.09]'
+              : assist.correct
+                ? 'border-emerald-400/40 bg-emerald-400/[0.1]'
+                : 'border-amber-400/35 bg-amber-400/[0.08]'
+          }`}
+        >
+          <p
+            className={`flex items-center gap-1.5 text-[9px] font-semibold uppercase tracking-wider ${
+              arming ? 'text-amber-300' : assist.correct ? 'text-emerald-300' : 'text-amber-300'
+            }`}
+          >
+            {arming ? <Crosshair size={10} className="animate-pulse" /> : <Lock size={10} />}
+            {arming ? 'Qotishga tayyorlanmoqda…' : 'Qo‘l qotirildi — avtomatik harakat'}
+          </p>
+          <p className="mt-1 flex items-center justify-between gap-2 text-[11px] font-medium text-white">
+            <span className="truncate">
+              {arming
+                ? `${assist.toolLabel}: 4 burchakli maydon oldida ushlab turing`
+                : `${assist.toolLabel}: ${assist.action}…`}
+            </span>
+            <span className="font-mono text-[10px] text-slate-300">
+              {Math.round(assist.progress * 100)}%
+            </span>
+          </p>
+          <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-white/10">
+            <motion.div
+              className={`h-full rounded-full ${
+                arming
+                  ? 'bg-gradient-to-r from-amber-400 to-yellow-300'
+                  : assist.correct
+                    ? 'bg-gradient-to-r from-emerald-400 to-cyan-300'
+                    : 'bg-gradient-to-r from-amber-400 to-orange-300'
+              }`}
+              animate={{ width: `${Math.max(2, assist.progress * 100)}%` }}
+              transition={{ ease: 'linear', duration: 0.18 }}
+            />
+          </div>
+          {arming ? (
+            <p className="mt-1.5 text-[9px] leading-snug text-amber-200/85">
+              Qo‘lni qimirlatmasdan 4 burchakli maydon oldida ushlab turing — ramka yashil
+              bo‘lishi bilan asbob qotadi va {assist.action.toLowerCase()} boshlanadi.
+            </p>
+          ) : (
+            !assist.correct &&
+            !procedure.completed && (
+              <p className="mt-1.5 text-[9px] leading-snug text-amber-200/80">
+                Bu bosqichda {currentPhase?.instrumentLabel} kerak — bu asbob bilan qorin
+                ichida mashq qilindi.
+              </p>
+            )
+          )}
+        </div>
+      )}
+
+      {/* Completed steps: compact, so the trainee can see the path travelled
+          without being distracted from the current step. */}
+      {donePhases.length > 0 && (
+        <div className="mt-3 space-y-1">
+          {donePhases.map((phase, index) => (
             <div
               key={phase.id}
-              className={`flex items-center gap-2 rounded-lg border px-2.5 py-1.5 transition ${
-                done
-                  ? 'border-emerald-400/25 bg-emerald-400/[0.07]'
-                  : active
-                    ? 'border-sky-400/40 bg-sky-400/[0.1]'
-                    : 'border-white/[0.06] bg-white/[0.02]'
-              }`}
+              className="flex items-center gap-2 rounded-lg border border-emerald-400/20 bg-emerald-400/[0.05] px-2.5 py-1"
             >
-              {done ? (
-                <CheckCircle2 size={14} className="shrink-0 text-emerald-400" />
-              ) : active ? (
-                <Scissors size={14} className="shrink-0 animate-pulse text-sky-300" />
-              ) : (
-                <Circle size={14} className="shrink-0 text-slate-600" />
-              )}
-              <div className="min-w-0 flex-1">
-                <p className={`text-[11px] font-medium ${done ? 'text-emerald-200' : active ? 'text-white' : 'text-slate-400'}`}>
-                  {phase.label}
-                </p>
-                {active && (
-                  <p className="truncate text-[9px] text-slate-500">Asbob: {phase.instrumentLabel}</p>
-                )}
-              </div>
-              {active && (
-                <span className="font-mono text-[10px] text-sky-300">{Math.round(procedure.progress)}%</span>
-              )}
+              <CheckCircle2 size={12} className="shrink-0 text-emerald-400" />
+              <p className="min-w-0 flex-1 truncate text-[10px] text-emerald-200/90">
+                {index + 1}. {phase.label}
+              </p>
+              <span className="text-[8px] text-emerald-300/60">{phase.instrumentLabel}</span>
             </div>
-          );
-        })}
-      </div>
+          ))}
+        </div>
+      )}
+
+      {!procedure.completed && remaining > 0 && (
+        <div className="mt-2 flex items-center gap-2 rounded-lg border border-white/[0.07] bg-white/[0.02] px-2.5 py-1.5 text-[9px] text-slate-500">
+          <Lock size={11} className="shrink-0" />
+          Keyingi {remaining} bosqich joriy qadam tugagach ochiladi.
+        </div>
+      )}
 
       <div
         className={`mt-3 rounded-xl border p-2.5 ${
@@ -131,11 +265,19 @@ export function SurgicalProcedurePanel() {
         }`}
       >
         <p className="flex items-center gap-1.5 text-[9px] font-semibold uppercase tracking-wider text-slate-400">
-          {procedure.completed ? <ShieldCheck size={11} className="text-emerald-400" /> : <Hand size={11} className="text-sky-400" />}
+          {procedure.completed ? (
+            <ShieldCheck size={11} className="text-emerald-400" />
+          ) : (
+            <Hand size={11} className="text-sky-400" />
+          )}
           {procedure.completed ? 'Yakunlandi' : 'Hozirgi ko‘rsatma'}
         </p>
-        <p className={`mt-1 text-[11px] leading-snug ${procedure.completed ? 'text-emerald-100' : 'text-slate-200'}`}>
-          {procedure.message || currentPhase.instruction}
+        <p
+          className={`mt-1 text-[11px] leading-snug ${
+            procedure.completed ? 'text-emerald-100' : 'text-slate-200'
+          }`}
+        >
+          {procedure.message || currentPhase?.instruction}
         </p>
         {procedure.heldLabel && !procedure.completed && (
           <p className="mt-1.5 flex items-center gap-1 text-[10px] text-sky-200">
@@ -146,7 +288,7 @@ export function SurgicalProcedurePanel() {
 
       <div className="mt-2.5 flex items-center justify-between text-[9px] text-slate-500">
         <span className="flex items-center gap-1">
-          <Hand size={10} /> Chimchilash — olish / qo‘yish
+          <Hand size={10} /> Chimchilash — olish / qo‘yish · Qoringa tushiring — qotib, o‘zi bajaradi
         </span>
         <button
           onClick={resetProcedure}
@@ -157,7 +299,7 @@ export function SurgicalProcedurePanel() {
       </div>
 
       <p className="mt-2 flex items-start gap-1.5 rounded-lg border border-white/[0.06] bg-white/[0.02] p-2 text-[9px] leading-snug text-slate-500">
-        <ShieldCheck size={11} className="mt-0.5 shrink-0 text-slate-400" />
+        <Activity size={11} className="mt-0.5 shrink-0 text-slate-400" />
         O‘quv simulyatori — haqiqiy klinik operatsiya yoki tibbiy sertifikatlash o‘rnini bosmaydi.
       </p>
     </div>

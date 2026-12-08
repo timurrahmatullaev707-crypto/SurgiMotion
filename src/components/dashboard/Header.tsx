@@ -9,7 +9,6 @@ import {
   Layers,
   Maximize2,
   Minimize2,
-  Presentation,
   RotateCcw,
   Settings2,
   Target,
@@ -27,7 +26,6 @@ interface Props {
   sound: boolean;
   fullscreen: boolean;
   cameraPreset: CameraPreset;
-  demoPresentation: boolean;
   assistantOpen: boolean;
   onChangeModule: (module: WorkspaceModule) => void;
   onCalibrate: () => void;
@@ -38,13 +36,12 @@ interface Props {
   onToggleSettings: () => void;
   onToggleMode: () => void;
   onChangePreset: (preset: CameraPreset) => void;
-  onToggleDemoPresentation: () => void;
   onToggleAssistant: () => void;
 }
 
 const MODULES: Array<{ id: WorkspaceModule; label: string; icon: typeof Layers }> = [
   { id: 'anatomy', label: 'Anatomiya', icon: Layers },
-  { id: 'coordination', label: 'Koordinatsiya', icon: Target },
+  { id: 'coordination', label: 'Operatsiya', icon: Target },
   { id: 'quiz', label: 'Bilim sinovi', icon: HelpCircle },
 ];
 
@@ -71,7 +68,6 @@ export function Header({
   sound,
   fullscreen,
   cameraPreset,
-  demoPresentation,
   assistantOpen,
   onChangeModule,
   onCalibrate,
@@ -82,7 +78,6 @@ export function Header({
   onToggleSettings,
   onToggleMode,
   onChangePreset,
-  onToggleDemoPresentation,
   onToggleAssistant,
 }: Props) {
   const presets = module === 'coordination' ? OR_PRESETS : ANATOMY_PRESETS;
@@ -142,17 +137,6 @@ export function Header({
             </button>
           ))}
         </div>
-
-        <button
-          onClick={onToggleDemoPresentation}
-          className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
-            demoPresentation
-              ? 'border-sky-400/50 bg-sky-500/25 text-sky-100'
-              : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white'
-          }`}
-        >
-          <Presentation size={14} /> <span className="hidden md:inline">Taqdimot</span>
-        </button>
 
         <button
           onClick={onToggleAssistant}

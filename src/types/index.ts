@@ -47,6 +47,12 @@ export interface HandPose {
   trackingLost: boolean;
   lastSeen: number;
   confidence: number;
+  /** World-space midpoint between the thumb tip and index tip (the pinch point). */
+  pinchPoint: Vec3;
+  /** World-space direction from the wrist towards the fingertips. */
+  gripForward: Vec3;
+  /** World-space palm normal (points out of the palm). */
+  palmNormal: Vec3;
 }
 
 export type ToolKind = 'forceps' | 'scissors' | 'clamp' | 'probe';

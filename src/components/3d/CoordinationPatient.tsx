@@ -188,6 +188,9 @@ function bodyMaterial(color: string, opacity: number, roughness: number, bump?: 
     side: THREE.DoubleSide,
     bumpMap: bump,
     bumpScale: bump ? 0.0017 : 0,
+    ior: 1.42,
+    specularIntensity: 0.52,
+    envMapIntensity: 0.92,
   });
 }
 
@@ -196,10 +199,18 @@ function PatientBody({ view }: { view: CoordinationView }) {
   const muscles = useGLTF(ANATOMY_ORGANS.muscles.modelUrl);
   const skeleton = useGLTF(ANATOMY_ORGANS.skeleton.modelUrl);
 
-  const skinMaterial = useMemo(
-    () => bodyMaterial('#c69272', VIEW_STYLES.external.skin, 0.62, getOrganicBumpTexture()),
-    [],
-  );
+  const skinMaterial = useMemo(() => {
+    const material = bodyMaterial('#d6a189', VIEW_STYLES.external.skin, 0.52, getOrganicBumpTexture());
+    // Pale, warm anaesthetised skin with a soft subsurface sheen.
+    material.sheen = 0.58;
+    material.sheenColor = new THREE.Color('#ffe3d6');
+    material.clearcoat = 0.1;
+    material.clearcoatRoughness = 0.6;
+    material.envMapIntensity = 0.95;
+    material.specularIntensity = 0.56;
+    material.bumpScale = 0.0011;
+    return material;
+  }, []);
   const muscleMaterial = useMemo(() => bodyMaterial('#9f3942', VIEW_STYLES.anatomy.muscle, 0.48), []);
   const boneMaterial = useMemo(() => bodyMaterial('#e3d8c3', VIEW_STYLES.anatomy.bone, 0.6), []);
 
@@ -292,6 +303,118 @@ function PatientBody({ view }: { view: CoordinationView }) {
   );
 }
 
+/**
+ * Small modelled facial details on the supine head. The anatomical body model
+ * is a muscle surface skinned as skin, so eyebrows, ears, nose and hair soften
+ * the silhouette and stop the patient reading as a mannequin.
+ */
+function PatientFaceDetails() {
+  const skin = useMemo(
+    () =>
+      new THREE.MeshPhysicalMaterial({
+        color: '#d5a086',
+        roughness: 0.55,
+        metalness: 0.01,
+        clearcoat: 0.08,
+        clearcoatRoughness: 0.6,
+        sheen: 0.5,
+        sheenColor: new THREE.Color('#ffe3d6'),
+      }),
+    [],
+  );
+  const brow = useMemo(
+    () => new THREE.MeshStandardMaterial({ color: '#4a2d23', roughness: 0.72 }),
+    [],
+  );
+  const hair = useMemo(
+    () => new THREE.MeshStandardMaterial({ color: '#2a1b16', roughness: 0.86 }),
+    [],
+  );
+  const lip = useMemo(
+    () => new THREE.MeshStandardMaterial({ color: '#a8615b', roughness: 0.62 }),
+    [],
+  );
+  const nostril = useMemo(
+    () => new THREE.MeshStandardMaterial({ color: '#5b352c', roughness: 0.8 }),
+    [],
+  );
+
+  useEffect(
+    () => () => {
+      skin.dispose();
+      brow.dispose();
+      hair.dispose();
+      lip.dispose();
+      nostril.dispose();
+    },
+    [skin, brow, hair, lip, nostril],
+  );
+
+  return (
+    <group>
+      {[-1, 1].map((side) => (
+        <group key={`face-${side}`}>
+          {/* Ear */}
+          <mesh
+            position={[-0.862, 0.439, side * 0.088]}
+            rotation={[0, side * 0.22, 0]}
+            scale={[0.018, 0.026, 0.011]}
+            material={skin}
+            castShadow
+          >
+            <sphereGeometry args={[1, 14, 12]} />
+          </mesh>
+          {/* Eyebrow */}
+          <mesh
+            position={[-0.879, 0.4525, side * 0.047]}
+            rotation={[-Math.PI / 2, 0, side * -0.12]}
+            material={brow}
+          >
+            <torusGeometry args={[0.03, 0.0042, 6, 16, Math.PI * 0.82]} />
+          </mesh>
+          {/* Temple hair under the cap edge */}
+          <mesh
+            position={[-0.903, 0.426, side * 0.086]}
+            scale={[0.015, 0.022, 0.009]}
+            material={hair}
+          >
+            <sphereGeometry args={[1, 12, 10]} />
+          </mesh>
+          <mesh
+            position={[-0.888, 0.431, side * 0.077]}
+            scale={[0.011, 0.019, 0.006]}
+            material={hair}
+          >
+            <sphereGeometry args={[1, 10, 8]} />
+          </mesh>
+          {/* Nostril (seen softly through the transparent mask) */}
+          <mesh
+            position={[-0.842, 0.4605, side * 0.012]}
+            scale={[0.0045, 0.0025, 0.005]}
+            material={nostril}
+          >
+            <sphereGeometry args={[1, 8, 6]} />
+          </mesh>
+        </group>
+      ))}
+      {/* Nose bridge and tip */}
+      <mesh position={[-0.849, 0.459, 0]} scale={[0.017, 0.023, 0.013]} material={skin}>
+        <sphereGeometry args={[1, 14, 12]} />
+      </mesh>
+      <mesh position={[-0.836, 0.462, 0]} scale={[0.012, 0.014, 0.016]} material={skin}>
+        <sphereGeometry args={[1, 12, 10]} />
+      </mesh>
+      {/* Lips under the mask edge */}
+      <mesh position={[-0.81, 0.4555, 0]} rotation={[0, 0, 0.03]} material={lip}>
+        <boxGeometry args={[0.006, 0.0045, 0.032]} />
+      </mesh>
+      <mesh position={[-0.809, 0.4552, 0]} rotation={[0, 0, -0.05]} material={lip}>
+        <boxGeometry args={[0.004, 0.0022, 0.026]} />
+      </mesh>
+    </group>
+  );
+}
+
 export interface CoordinationPatientProps {
   view: CoordinationView;
   selectedOrgan: AnatomyOrganId | null;
@@ -332,6 +455,7 @@ export function CoordinationPatient({
           </Suspense>
         </group>
       </group>
+      <PatientFaceDetails />
       {/* Closed eyelids on the supine face, which points up (+Y). */}
       {[-0.045, 0.045].map((z) => (
         <mesh key={`eyelid-${z}`} position={[-0.868, 0.446, z]} rotation={[-Math.PI / 2, 0, 0]}>

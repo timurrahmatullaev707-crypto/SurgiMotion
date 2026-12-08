@@ -30,13 +30,25 @@ import { SurgicalProcedurePanel } from './components/training/SurgicalProcedureP
 import { WelcomeScreen } from './components/dashboard/WelcomeScreen';
 import { ControlPanel } from './components/controls/ControlPanel';
 import { TrainingHUD } from './components/training/TrainingHUD';
-import { DemoPresentation } from './components/training/DemoPresentation';
+import { ClinicalCaseIntro } from './components/clinical/ClinicalCaseIntro';
+import { ClinicalCaseResult } from './components/clinical/ClinicalCaseResult';
 import { AnatomyPanel } from './components/anatomy/AnatomyPanel';
 import { CoordinationAnatomyPanel } from './components/training/CoordinationAnatomyPanel';
 import { AnatomyAssistant } from './components/assistant/AnatomyAssistant';
 import { QUIZ_ORGAN_IDS } from './data/anatomy';
+import { CLINICAL_CASES } from './data/clinicalCases';
 import { clamp, detectHandGesture, fingerCurls, palmCenter, pinchDistance, thumbCurlAmount } from './utils/math';
-import { resetProcedure } from './simulation/procedure';
+import {
+  getActiveCaseId,
+  getCompletedCaseIds,
+  getProcedureSnapshot,
+  getRecommendedCaseId,
+  markActiveCaseComplete,
+  resetClinicalProgress,
+  resetProcedure,
+  startCase,
+  subscribeProcedure,
+} from './simulation/procedure';
 
 const DEFAULT_LAYERS: Record<AnatomyLayerId, boolean> = {
   external: false,
@@ -55,11 +67,17 @@ export default function App() {
   const [module, setModule] = useState<WorkspaceModule>('anatomy');
   const [controlMode, setControlMode] = useState<ControlMode>('camera');
   const [autoDemo, setAutoDemo] = useState(false);
-  const [demoPresentation, setDemoPresentation] = useState(false);
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>('default');
   const [mouseHand, setMouseHand] = useState<HandSide | null>(null);
   const [fullscreen, setFullscreen] = useState(false);
   const [calibration, setCalibration] = useState<CalibrationMap>(DEFAULT_CALIBRATION);
+  // Clinical practice flow: briefing -> operation -> result -> next patient.
+  const [clinicalOpen, setClinicalOpen] = useState(false);
+  const [briefingCaseId, setBriefingCaseId] = useState<string | null>(null);
+  const [resultOpen, setResultOpen] = useState(false);
+  const [resultCaseId, setResultCaseId] = useState<string | null>(null);
+  const clinicalSessionRef = useRef(false);
+  const completedCaseRef = useRef<string | null>(null);
   const [settings, setSettings] = useState<Settings>({
     sensitivity: 1,
     smoothing: 0.26,
@@ -133,6 +151,7 @@ export default function App() {
     controlMode,
     autoDemo,
     running: running && module === 'coordination',
+    coordination: module === 'coordination',
     onComplete: handleComplete,
     onRealHands: stopDemo,
   });
@@ -227,13 +246,12 @@ export default function App() {
     setControlMode('camera');
     setMouseHand(null);
     setResults(null);
-    // Calibration finishes by opening the coordination training directly; the
-    // camera keeps running and the newly calibrated hands drive the session.
+    // Calibration finishes by opening the operation directly; the camera keeps
+    // running and the newly calibrated hands drive the session.
     setModule('coordination');
     reset();
     resetProcedure();
     setRunning(true);
-    setDemoPresentation(false);
     setMode('running');
   };
 
@@ -245,29 +263,145 @@ export default function App() {
     setMode('running');
   };
 
-  const startDemo = () => {
+  // ---- Clinical practice flow -------------------------------------------
+  // The case is chosen only through an explicit "Klinik amaliyot" action.
+  // Every finished case is persisted, so the next entry gives a new disease.
+
+  const openClinical = useCallback(() => {
+    const nextId = getRecommendedCaseId();
+    if (!nextId) {
+      // Every case is already finished: show the final report/rotation.
+      const completed = getCompletedCaseIds();
+      setResultCaseId(completed[completed.length - 1] ?? CLINICAL_CASES[0].id);
+      setResultOpen(true);
+      setClinicalOpen(false);
+      return;
+    }
+    startCase(nextId);
+    clinicalSessionRef.current = true;
+    completedCaseRef.current = null;
+    setBriefingCaseId(nextId);
+    setClinicalOpen(true);
+    setResultOpen(false);
+    setResultCaseId(null);
     setModule('coordination');
+    setMode('running');
+    setControlMode('camera');
+    setMouseHand(null);
+    setAutoDemo(false);
+    setResults(null);
+    reset();
+    setRunning(false);
+  }, [reset]);
+
+  const beginClinicalCase = useCallback(() => {
+    setClinicalOpen(false);
+    setResultOpen(false);
+    // Start the camera when the operation actually begins, not while the
+    // briefing is being read. A denied/errored camera falls back to the
+    // keyboard/mouse controls.
+    if (status.state === 'idle') void startCamera();
+    const cameraBlocked = status.state === 'denied' || status.state === 'error';
+    if (!cameraBlocked) {
+      setControlMode('camera');
+      setMouseHand(null);
+    } else {
+      stopCamera();
+      setControlMode('manual');
+      setMouseHand('Right');
+    }
+    setAutoDemo(false);
+    setResults(null);
+    completedCaseRef.current = null;
+    reset();
+    setRunning(true);
+    setMode('running');
+  }, [reset, startCamera, status.state, stopCamera]);
+
+  const nextClinicalCase = () => {
+    const nextId = getRecommendedCaseId();
+    setResultOpen(false);
+    setResultCaseId(null);
+    if (!nextId) return;
+    startCase(nextId);
+    completedCaseRef.current = null;
+    setBriefingCaseId(nextId);
+    setClinicalOpen(true);
+    setModule('coordination');
+    setMode('running');
+    setRunning(false);
+    reset();
+  };
+
+  const retryClinicalCase = () => {
+    const id = resultCaseId ?? getActiveCaseId();
+    startCase(id);
+    completedCaseRef.current = null;
+    setResultOpen(false);
+    setResultCaseId(null);
+    setClinicalOpen(false);
+    setModule('coordination');
+    setMode('running');
+    setRunning(true);
+    reset();
+  };
+
+  const restartClinicalRotation = () => {
+    resetClinicalProgress();
+    const first = CLINICAL_CASES[0].id;
+    startCase(first);
+    completedCaseRef.current = null;
+    setBriefingCaseId(first);
+    setClinicalOpen(true);
+    setResultOpen(false);
+    setResultCaseId(null);
+    setModule('coordination');
+    setMode('running');
+    setRunning(false);
+    reset();
+  };
+
+  // Record a finished operation once and open the result/quiz screen.
+  useEffect(
+    () =>
+      subscribeProcedure(() => {
+        if (!clinicalSessionRef.current) return;
+        const snap = getProcedureSnapshot();
+        if (!snap.completed) {
+          if (completedCaseRef.current === snap.caseId) completedCaseRef.current = null;
+          return;
+        }
+        if (completedCaseRef.current === snap.caseId) return;
+        completedCaseRef.current = snap.caseId;
+        markActiveCaseComplete();
+        setResultCaseId(snap.caseId);
+        setResultOpen(true);
+      }),
+    [],
+  );
+
+  // Dev-only convenience for headless checks: ?demo=1 / ?clinical=1 starts the
+  // recommended case with automated hands. Production ignores the flag.
+  useEffect(() => {
+    if (!import.meta.env.DEV) return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('demo') !== '1' && params.get('clinical') !== '1') return;
+    const nextId = getRecommendedCaseId() ?? CLINICAL_CASES[0].id;
+    startCase(nextId);
+    clinicalSessionRef.current = true;
+    completedCaseRef.current = null;
+    setModule('coordination');
+    setMode('running');
     setControlMode('camera');
     setMouseHand(null);
     setAutoDemo(true);
     setResults(null);
     reset();
-    resetProcedure();
     setRunning(true);
-    setMode('running');
-  };
-
-  const startPresentation = () => {
-    setModule('anatomy');
-    setControlMode('camera');
-    setMouseHand(null);
-    setAutoDemo(status.state !== 'ready');
-    setResults(null);
-    reset();
-    setRunning(true);
-    setMode('running');
-    setDemoPresentation(true);
-  };
+    setClinicalOpen(false);
+    setResultOpen(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const startManual = () => {
     stopCamera();
@@ -334,6 +468,21 @@ export default function App() {
   };
 
   const handleChangeModule = (next: WorkspaceModule) => {
+    if (next === 'coordination') {
+      // The operation opens through the clinical briefing, never by surprise.
+      if (!clinicalSessionRef.current) {
+        openClinical();
+        return;
+      }
+      const snap = getProcedureSnapshot();
+      if (snap.completed) {
+        setResultCaseId(snap.caseId);
+        setResultOpen(true);
+        setModule('coordination');
+        return;
+      }
+      if (module === 'coordination') return;
+    }
     setModule(next);
     setIsolatedOrgan(null);
     setInspectingOrgan(null);
@@ -397,7 +546,12 @@ export default function App() {
     controlMode === 'camera' && !showWelcome && (status.state === 'denied' || status.state === 'error') && !autoDemo;
 
   return (
-    <div className="relative h-screen w-screen overflow-hidden bg-ink-950 font-sans text-white">
+    <div
+      data-app-mode={mode}
+      data-clinical-open={clinicalOpen ? '1' : '0'}
+      data-clinical-session={clinicalSessionRef.current ? '1' : '0'}
+      className="relative h-screen w-screen overflow-hidden bg-ink-950 font-sans text-white"
+    >
       <video
         ref={videoRef}
         autoPlay
@@ -444,7 +598,6 @@ export default function App() {
           sound={settings.sound}
           fullscreen={fullscreen}
           cameraPreset={cameraPreset}
-          demoPresentation={demoPresentation}
           assistantOpen={assistantOpen}
           onChangeModule={handleChangeModule}
           onCalibrate={openCalibration}
@@ -458,10 +611,6 @@ export default function App() {
           }}
           onToggleMode={toggleMode}
           onChangePreset={setCameraPreset}
-          onToggleDemoPresentation={() => {
-            if (!demoPresentation && showWelcome) startPresentation();
-            else setDemoPresentation((v) => !v);
-          }}
           onToggleAssistant={() => {
             setAssistantOpen((v) => !v);
             setShowSettings(false);
@@ -567,7 +716,6 @@ export default function App() {
                 <p className="font-semibold">{status.message}</p>
                 <div className="mt-2 flex flex-wrap gap-2">
                   <button onClick={openCalibration} className="rounded-md bg-white/10 px-2 py-1 text-[11px] hover:bg-white/20">Qayta urinish</button>
-                  <button onClick={startDemo} className="rounded-md bg-white/10 px-2 py-1 text-[11px] hover:bg-white/20">Avtomatik simulyatsiya</button>
                   <button onClick={startManual} className="rounded-md bg-white/10 px-2 py-1 text-[11px] hover:bg-white/20">Qo‘lda boshqarish</button>
                 </div>
               </div>
@@ -576,7 +724,7 @@ export default function App() {
         )}
       </div>
 
-      {!showWelcome && module === 'coordination' && (
+      {!showWelcome && module === 'coordination' && !clinicalOpen && !resultOpen && (
         <TrainingHUD
           snapshot={snapshot}
           controlMode={controlMode}
@@ -590,7 +738,7 @@ export default function App() {
           onToggleFullscreen={() => void toggleFullscreen()}
         />
       )}
-      {!showWelcome && module !== 'coordination' && !demoPresentation && (
+      {!showWelcome && module !== 'coordination' && (
         <div className="pointer-events-auto absolute bottom-4 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-xl border border-white/10 bg-[#07142a]/85 px-3 py-2 text-center text-[11px] text-slate-300 shadow-glass backdrop-blur-xl">
           <span>Chap tugma: aylantirish · G‘ildirak: yaqinlashtirish · A’zoga bosing: ma’lumot va tekshiruv</span>
           <button onClick={() => setHelpOpen(true)} className="rounded-md border border-sky-400/25 bg-sky-400/10 px-2 py-1 text-sky-200">Yordam</button>
@@ -611,21 +759,37 @@ export default function App() {
       )}
 
       <AnimatePresence>
-        {demoPresentation && !showWelcome && (
-          <DemoPresentation
-            status={status}
-            snapshot={snapshot}
-            onChangeModule={handleChangeModule}
-            onSetPreset={setCameraPreset}
-            onSelectOrgan={(organId) =>
-              setAnatomySelection(organId ? { organId, subName: null } : null)
-            }
-            onStartCamera={() => void startCamera()}
-            onOpenCalibration={openCalibration}
-            onAttachTools={() => toggleAttachTools(true)}
-            onStartAutoSim={() => setAutoDemo(true)}
-            onShowResults={() => setResults({ metrics: snapshot.metrics, score: snapshot.score })}
-            onClose={() => setDemoPresentation(false)}
+        {clinicalOpen && briefingCaseId && (
+          <ClinicalCaseIntro
+            key={`intro-${briefingCaseId}`}
+            caseId={briefingCaseId}
+            completedCount={getCompletedCaseIds().length}
+            totalCount={CLINICAL_CASES.length}
+            onStart={beginClinicalCase}
+            onClose={() => {
+              setClinicalOpen(false);
+              setMode('welcome');
+              setRunning(false);
+              clinicalSessionRef.current = false;
+            }}
+          />
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {resultOpen && resultCaseId && (
+          <ClinicalCaseResult
+            key={`result-${resultCaseId}`}
+            caseId={resultCaseId}
+            elapsed={snapshot.elapsed}
+            nextCaseId={getRecommendedCaseId()}
+            completedCount={getCompletedCaseIds().length}
+            totalCount={CLINICAL_CASES.length}
+            allDone={getRecommendedCaseId() === null}
+            onNext={nextClinicalCase}
+            onRetry={retryClinicalCase}
+            onRestartAll={restartClinicalRotation}
+            onClose={() => setResultOpen(false)}
           />
         )}
       </AnimatePresence>
@@ -689,7 +853,7 @@ export default function App() {
           <WelcomeScreen
             onAnatomy={startAnatomyExplorer}
             onCamera={openCalibration}
-            onPresentation={startPresentation}
+            onClinical={openClinical}
             onManual={startManual}
           />
         )}

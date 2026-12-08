@@ -18,7 +18,11 @@
 - [x] **5-bosqich: Yagona Tibbiy Operatsiya Muhiti, Asboblar va Fizika**
   - Kafel pol, shkaf, tibbiy displey, jonli EKG/SpO2 monitori, patnislar va protsessual PBR teksturalar (`textures.ts`) barcha modullarda qo‘llanildi.
   - Noinvaziv ta’limiy tibbiy asboblar: `Pinset`, `Tibbiy qaychi`, `Tibbiy qisqich`, `Tekshiruv zondi` va halqa ko‘chirish mashqi yaratildi.
-- [x] **6-bosqich: Ta’limiy AI Yordamchi, Demo Day Rejimi va Hujjatlar**
-  - Kalitsiz lokal yordamchi, 10 bosqichli Demo Day taqdimoti, to‘liq ekran va o‘zbekcha UI yakunlandi.
+- [x] **6-bosqich: Ta’limiy AI Yordamchi va Hujjatlar**
+  - Kalitsiz lokal yordamchi, to‘liq ekran va o‘zbekcha UI yakunlandi.
 - [x] **7-bosqich: Tekshiruv va yig‘ilish**
   - `npm run typecheck`, `npm run build`, GLB/HTTP va matematika/anatomiya birlik tekshiruvlari bajarildi.
+- [x] **8-bosqich: Klinik amaliyot (5 holat)**
+  - Bemor kartasi, vitallar, tashxis, davolash yo‘li va bosqichma-bosqich operatsiya bilan 5 ta rotatsiyali kasallik holati qo‘shildi.
+  - Har bir holatda 7 ta asbob ishlatiladi; keyingi qadam faqat joriy qadam bajarilgach ochiladi. Natija ekranida mini-tekshiruv va “Keyingi bemor” mavjud.
+  - Demo Day taqdimoti olib tashlandi.

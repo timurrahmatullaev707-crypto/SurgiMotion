@@ -81,15 +81,18 @@ function RiggedGLBHand({ side, worldRef }: { side: HandSide; worldRef: MutableRe
       const bump = getOrganicBumpTexture();
       // Sterile nitrile glove: cool blue-grey, soft sheen and a fine grain.
       return new THREE.MeshPhysicalMaterial({
-        color: side === 'Left' ? '#a7c5ce' : '#adcbd3',
-        roughness: 0.34,
+        color: side === 'Left' ? '#9fc3cf' : '#a6c9d5',
+        roughness: 0.32,
         metalness: 0.02,
-        clearcoat: 0.52,
-        clearcoatRoughness: 0.3,
-        sheen: 0.3,
-        sheenColor: new THREE.Color('#d9f3f8'),
+        clearcoat: 0.58,
+        clearcoatRoughness: 0.26,
+        sheen: 0.34,
+        sheenColor: new THREE.Color('#dcf5fa'),
+        envMapIntensity: 1.15,
+        ior: 1.46,
+        specularIntensity: 0.72,
         bumpMap: bump,
-        bumpScale: 0.0011,
+        bumpScale: 0.0017,
         transparent: true,
         opacity: 1,
       });
@@ -108,7 +111,7 @@ function RiggedGLBHand({ side, worldRef }: { side: HandSide; worldRef: MutableRe
     [side],
   );
 
-  const { cloned, chains } = useMemo(() => {
+  const { cloned, chains, bones } = useMemo(() => {
     const root = SkeletonUtils.clone(gltf.scene);
     const byName = new Map<string, THREE.Object3D>();
     root.traverse((obj) => {
@@ -144,7 +147,17 @@ function RiggedGLBHand({ side, worldRef }: { side: HandSide; worldRef: MutableRe
         built.push({ name: def.name, nodes, bindPos, bindQuat, axis });
       }
     }
-    return { cloned: root, chains: built };
+    return {
+      cloned: root,
+      chains: built,
+      bones: {
+        wrist: byName.get('wrist') ?? null,
+        indexMc: byName.get('index-finger-metacarpal') ?? null,
+        pinkyMc: byName.get('pinky-finger-metacarpal') ?? null,
+        middleBase: byName.get('middle-finger-phalanx-proximal') ?? null,
+        middleTip: byName.get('middle-finger-tip') ?? null,
+      },
+    };
   }, [gltf.scene, side, skinMat]);
 
   useEffect(
@@ -157,18 +170,27 @@ function RiggedGLBHand({ side, worldRef }: { side: HandSide; worldRef: MutableRe
 
   const tmpQuat = useMemo(() => new THREE.Quaternion(), []);
   const tmpVec = useMemo(() => new THREE.Vector3(), []);
+  const thumbTipWorld = useMemo(() => new THREE.Vector3(), []);
+  const indexTipWorld = useMemo(() => new THREE.Vector3(), []);
+  const gripDir = useMemo(() => new THREE.Vector3(), []);
+  const palmNormal = useMemo(() => new THREE.Vector3(), []);
+  const middleBaseWorld = useMemo(() => new THREE.Vector3(), []);
+  const middleTipWorld = useMemo(() => new THREE.Vector3(), []);
+  const indexMcWorld = useMemo(() => new THREE.Vector3(), []);
+  const pinkyMcWorld = useMemo(() => new THREE.Vector3(), []);
+  const wristWorld = useMemo(() => new THREE.Vector3(), []);
+  const spreadVec = useMemo(() => new THREE.Vector3(), []);
 
   useFrame(({ clock }, dt) => {
     const pose = worldRef.current.hands[side];
     if (!group.current) return;
 
-    const k = 1 - Math.exp(-dt / 0.026);
-    group.current.position.x = lerp(group.current.position.x, pose.position.x, k);
-    group.current.position.y = lerp(group.current.position.y, pose.position.y, k);
-    group.current.position.z = lerp(group.current.position.z, pose.position.z, k);
-    group.current.rotation.x = lerp(group.current.rotation.x, pose.rotation[0], k);
-    group.current.rotation.y = lerp(group.current.rotation.y, pose.rotation[1], k);
-    group.current.rotation.z = lerp(group.current.rotation.z, pose.rotation[2], k);
+    // The simulation engine already filters the tracked pose (camera dead
+    // zones + a short low-pass). Copy it straight onto the rig so the hand does
+    // not inherit a second smoothing stage, which made it feel laggy and made
+    // the instrument trail behind the fingers.
+    group.current.position.set(pose.position.x, pose.position.y, pose.position.z);
+    group.current.rotation.set(pose.rotation[0], pose.rotation[1], pose.rotation[2]);
 
     const visible = pose.present || pose.trackingLost;
     group.current.visible = visible;
@@ -191,6 +213,16 @@ function RiggedGLBHand({ side, worldRef }: { side: HandSide; worldRef: MutableRe
     smoothThumb.current = lerp(smoothThumb.current, pose.thumbCurl, fk);
     const pinchRatio = clamp(1 - (pose.pinch - 0.26) / 0.85, 0, 1);
     smoothPinch.current = lerp(smoothPinch.current, pinchRatio, fk);
+
+    // A real pencil grip: when a tool is held the fingers wrap the handle even
+    // if the tracked fingers are partly open, while the thumb stays opposed.
+    const held = worldRef.current.heldInstrument?.[side] ?? null;
+    const gripAmount = held ? 1 : smoothPinch.current * 0.4;
+    const gripPose: [number, number, number, number] = [0.58, 0.68, 0.78, 0.86];
+    for (let i = 0; i < 4; i++) {
+      smoothCurls.current[i] = lerp(smoothCurls.current[i], lerp(pose.curls[i], gripPose[i], gripAmount), 0.5);
+    }
+    smoothThumb.current = lerp(smoothThumb.current, lerp(pose.thumbCurl, 0.66, gripAmount), 0.5);
 
     // Apply forward kinematics along each flat-hierarchy bone chain in Armature space
     for (let c = 0; c < chains.length; c++) {
@@ -234,6 +266,65 @@ function RiggedGLBHand({ side, worldRef }: { side: HandSide; worldRef: MutableRe
         }
       }
     }
+
+    // Resolve the pinch point from the actual thumb/index tips, so an
+    // instrument is always seated exactly between the fingers.
+    const thumbChain = chains.find((chain) => chain.name === 'thumb');
+    const indexChain = chains.find((chain) => chain.name === 'index');
+    const thumbTip = thumbChain?.nodes[thumbChain.nodes.length - 1];
+    const indexTip = indexChain?.nodes[indexChain.nodes.length - 1];
+    if (thumbTip && indexTip) {
+      group.current.updateWorldMatrix(true, true);
+      thumbTip.getWorldPosition(thumbTipWorld);
+      indexTip.getWorldPosition(indexTipWorld);
+      pose.pinchPoint.x = (thumbTipWorld.x + indexTipWorld.x) * 0.5;
+      pose.pinchPoint.y = (thumbTipWorld.y + indexTipWorld.y) * 0.5;
+      pose.pinchPoint.z = (thumbTipWorld.z + indexTipWorld.z) * 0.5;
+
+      // Read the real finger and palm axes from the rig instead of guessing
+      // them from the group rotation. This keeps the instrument aligned with
+      // the hand even while the fingers curl and the wrist turns.
+      if (bones.middleBase && bones.middleTip) {
+        bones.middleBase.getWorldPosition(middleBaseWorld);
+        bones.middleTip.getWorldPosition(middleTipWorld);
+        gripDir.subVectors(middleTipWorld, middleBaseWorld);
+        if (gripDir.lengthSq() > 1e-6) {
+          gripDir.normalize();
+          pose.gripForward.x = gripDir.x;
+          pose.gripForward.y = gripDir.y;
+          pose.gripForward.z = gripDir.z;
+        } else {
+          gripDir.set(0, 1, 0).applyQuaternion(group.current.quaternion).normalize();
+          pose.gripForward.x = gripDir.x;
+          pose.gripForward.y = gripDir.y;
+          pose.gripForward.z = gripDir.z;
+        }
+      } else {
+        gripDir.set(0, 1, 0).applyQuaternion(group.current.quaternion).normalize();
+        pose.gripForward.x = gripDir.x;
+        pose.gripForward.y = gripDir.y;
+        pose.gripForward.z = gripDir.z;
+      }
+
+      if (bones.indexMc && bones.pinkyMc && bones.wrist) {
+        bones.indexMc.getWorldPosition(indexMcWorld);
+        bones.pinkyMc.getWorldPosition(pinkyMcWorld);
+        bones.wrist.getWorldPosition(wristWorld);
+        spreadVec.subVectors(indexMcWorld, pinkyMcWorld);
+        palmNormal.crossVectors(gripDir, spreadVec);
+        if (palmNormal.lengthSq() > 1e-6) {
+          palmNormal.normalize();
+          // The thumb always sits on the palmar side, so use it to pick the
+          // correct sign of the palm normal for each hand.
+          if (palmNormal.dot(thumbTipWorld) - palmNormal.dot(wristWorld) < 0) {
+            palmNormal.negate();
+          }
+          pose.palmNormal.x = palmNormal.x;
+          pose.palmNormal.y = palmNormal.y;
+          pose.palmNormal.z = palmNormal.z;
+        }
+      }
+    }
   });
 
   // Orient WebXR GLB hand so fingers point +Y, dorsal faces +Z, palm faces -Z
@@ -242,26 +333,64 @@ function RiggedGLBHand({ side, worldRef }: { side: HandSide; worldRef: MutableRe
 
   return (
     <group ref={group} visible={false}>
-      <group position={[0, -0.06, 0]} rotation={alignRot} scale={3.15}>
+      <group position={[0, -0.06, 0]} rotation={alignRot} scale={1}>
         <primitive object={cloned} />
       </group>
       {/* Gloved forearm and rolled glove cuff, so the hand reads as a surgeon's
-          arm entering the sterile field instead of a floating palm. */}
-      <mesh castShadow material={skinMat} position={[0, -0.78, -0.05]} rotation={[0.045, 0, 0]}>
-        <cylinderGeometry args={[0.102, 0.15, 0.68, 22]} />
+          arm entering the sterile field instead of a floating palm. Sized to a
+          real forearm (~18 cm hand, ~26 cm wrist-to-cuff). */}
+      <mesh
+        castShadow
+        material={skinMat}
+        position={[0.005, -0.33, side === 'Left' ? -0.04 : 0.04]}
+        rotation={[0.03, 0, 0]}
+      >
+        <cylinderGeometry args={[0.03, 0.043, 0.42, 22]} />
       </mesh>
-      <mesh castShadow material={skinMat} position={[0, -0.44, -0.02]} rotation={[0.07, 0, 0]}>
-        <torusGeometry args={[0.132, 0.024, 10, 26]} />
+      <mesh
+        castShadow
+        material={skinMat}
+        position={[0.005, -0.128, side === 'Left' ? -0.04 : 0.04]}
+        rotation={[0.05, 0, 0]}
+      >
+        <torusGeometry args={[0.044, 0.009, 10, 26]} />
+      </mesh>
+      {/* Soft glove folds down the forearm */}
+      <mesh
+        castShadow
+        material={skinMat}
+        position={[0.005, -0.21, side === 'Left' ? -0.04 : 0.04]}
+        rotation={[0.05, 0, 0]}
+      >
+        <torusGeometry args={[0.037, 0.0035, 8, 24]} />
+      </mesh>
+      <mesh
+        castShadow
+        material={skinMat}
+        position={[0.005, -0.3, side === 'Left' ? -0.04 : 0.04]}
+        rotation={[0.05, 0, 0]}
+      >
+        <torusGeometry args={[0.041, 0.003, 8, 24]} />
       </mesh>
       {/* Scrub sleeve rolling over the glove cuff */}
-      <mesh castShadow material={cuffMat} position={[0, -1.15, -0.1]} rotation={[0.04, 0, 0]}>
-        <cylinderGeometry args={[0.158, 0.172, 0.4, 20]} />
+      <mesh
+        castShadow
+        material={cuffMat}
+        position={[0.005, -0.62, side === 'Left' ? -0.05 : 0.05]}
+        rotation={[0.02, 0, 0]}
+      >
+        <cylinderGeometry args={[0.05, 0.058, 0.36, 20]} />
       </mesh>
-      <mesh castShadow material={cuffMat} position={[0, -0.98, -0.08]} rotation={[0.05, 0, 0]}>
-        <torusGeometry args={[0.158, 0.022, 8, 26]} />
+      <mesh
+        castShadow
+        material={cuffMat}
+        position={[0.005, -0.455, side === 'Left' ? -0.045 : 0.045]}
+        rotation={[0.03, 0, 0]}
+      >
+        <torusGeometry args={[0.051, 0.006, 8, 26]} />
       </mesh>
-      <mesh ref={lostHalo} position={[0, -0.28, 0]} rotation={[Math.PI / 2, 0, 0]} visible={false}>
-        <torusGeometry args={[0.24, 0.015, 8, 28]} />
+      <mesh ref={lostHalo} position={[0, -0.14, 0]} rotation={[Math.PI / 2, 0, 0]} visible={false}>
+        <torusGeometry args={[0.13, 0.008, 8, 28]} />
         <meshBasicMaterial color="#fbbf24" transparent opacity={0.85} />
       </mesh>
     </group>

@@ -10,7 +10,7 @@
 - **Skeletli 3D qo‘l modellari:** W3C WebXR (MIT) asosidagi chap va o‘ng 3D qo‘llar hamda kuzatuv yo‘qolganda xavfsiz ogohlantirish holati.
 - **“Ikki qo‘l koordinatsiyasi” mashqi:** Noinvaziv ta’limiy tibbiy asboblar (`Pinset`, `Tibbiy qaychi`, `Tibbiy qisqich`, `Tekshiruv zondi`) bilan halqalarni maqsad ustunchalariga joylashtirish, to‘qnashuvni aniqlash va haqiqiy ko‘rsatkichlar asosida baholash.
 - **Bilim sinovi va Ta’limiy AI Yordamchi:** A’zoni topish testi va API kalitsiz ishlaydigan lokal o‘zbekcha ta’limiy yordamchi.
-- **Demo Day taqdimot rejimi:** 10 bosqichli yo‘naltirilgan taqdimot hamda kamerasiz klaviatura/sichqoncha zaxira boshqaruvi.
+- **Klinik amaliyot rejimi:** 5 ta rotatsiyali kasallik holati — bemor kartasi, tashxis, davolash yo‘li, bosqichma-bosqich operatsiya va yakuniy mini-tekshiruv. Har bir holatda 7 ta asbob ishlatiladi va keyingi bosqich faqat joriysi bajarilgach ochiladi.
 
 ## O‘rnatish va ishga tushirish (Windows 11)
 

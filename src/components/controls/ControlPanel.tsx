@@ -132,7 +132,7 @@ export function ControlPanel({
             description="Kamera harakati foydalanuvchiga mos bo‘ladi"
           />
           <Toggle checked={settings.sound} onClick={() => onChange({ sound: !settings.sound })} label="Ovozli signallar" description="Ushlash va joylashtirish tovushlari" />
-          <Toggle checked={autoDemo} onClick={onToggleDemo} label="Avtomatik simulyatsiya" description="Haqiqiy qo‘llar ko‘rinsa, o‘zi to‘xtaydi" />
+          <Toggle checked={autoDemo} onClick={onToggleDemo} label="Avto-harakat yordami" description="Kamera ishlamaganda asboblarni avtomatik boshqaradi" />
         </div>
 
         <div className="space-y-2 rounded-xl border border-white/[0.07] bg-white/[0.02] p-3">

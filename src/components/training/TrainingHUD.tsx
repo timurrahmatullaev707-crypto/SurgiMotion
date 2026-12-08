@@ -84,7 +84,7 @@ export function TrainingHUD({
           >
             <AlertTriangle size={14} className="shrink-0 text-amber-300" />
             <span>
-              Kuzatuv vaqtincha yo‘qoldi ({lostLeft && lostRight ? 'Chap va o‘ng qo‘l' : lostLeft ? 'Chap qo‘l' : 'O‘ng qo‘l'}) — oxirgi holat saqlandi
+              Kuzatuv vaqtincha yo‘qoldi ({lostLeft && lostRight ? 'Chap va o‘ng qo‘l' : lostLeft ? 'Chap qo‘l' : 'O‘ng qo‘l'}) — qo‘l markaziy holatga qaytadi
             </span>
           </motion.div>
         )}
@@ -102,7 +102,7 @@ export function TrainingHUD({
             <div className="flex items-center gap-2 text-xs text-violet-100">
               <Sparkles size={15} className="shrink-0 animate-pulse" />
               <span>
-                <strong>SIMULYATSIYA (avtomatik namoyish)</strong>. Kameraga qo‘llaringizni ko‘rsatsangiz, real kuzatuv boshlanadi.
+                <strong>AVTO-HARAKAT YORDAMI</strong>. Kameraga qo‘llaringizni ko‘rsatsangiz, real kuzatuv boshlanadi.
               </span>
             </div>
             <button onClick={onStopDemo} className="flex shrink-0 items-center gap-1 rounded-lg bg-white/10 px-2 py-1 text-[10px] text-white hover:bg-white/20">
@@ -153,7 +153,7 @@ export function TrainingHUD({
         <p className="flex items-center justify-center gap-2 text-[11px] text-slate-300">
           <MousePointer2 size={13} className="shrink-0 text-sky-400" />
           <span>
-            <strong className="text-white">CHAP / O‘NG</strong> qo‘l — chimchilab asbobni oling · operatsiya maydonida ushlab turing
+            <strong className="text-white">CHAP / O‘NG</strong> qo‘l — chimchilab asbobni oling · uchini ochiq qorin bo‘shlig‘ida ishlating
           </span>
         </p>
       </div>

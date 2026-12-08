@@ -536,7 +536,7 @@ function useOrMaterials(): OrMaterials {
         roughnessMap: brushed,
         bumpMap: brushed,
         bumpScale: 0.0024,
-        envMapIntensity: 1.15,
+        envMapIntensity: 1.35,
       }),
       enamel: new THREE.MeshPhysicalMaterial({
         color: '#e9f0f2',
@@ -636,7 +636,7 @@ function OrRoomShell({ materials }: { materials: OrMaterials }) {
     <group>
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.92, 0]} receiveShadow>
         <planeGeometry args={[18, 16]} />
-        <meshStandardMaterial map={floorTex} roughness={0.46} metalness={0.16} />
+        <meshStandardMaterial map={floorTex} roughness={0.38} metalness={0.3} envMapIntensity={1.15} />
       </mesh>
       <Grid
         position={[0, -0.912, 0]}
@@ -872,7 +872,7 @@ function OrVitalsMonitor() {
       </mesh>
       <mesh position={[0, 0.72, 0.057]}>
         <planeGeometry args={[1.02, 0.58]} />
-        <meshBasicMaterial map={texture} />
+        <meshBasicMaterial map={texture} toneMapped={false} />
       </mesh>
       <mesh position={[0, 0.72, -0.07]}>
         <boxGeometry args={[1.08, 0.62, 0.02]} />

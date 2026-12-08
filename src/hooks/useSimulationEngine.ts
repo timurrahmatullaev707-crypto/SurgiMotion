@@ -45,18 +45,109 @@ const PINCH_OPEN = 0.72;
 const STOP_VELOCITY = 4.2;
 const TABLE_MIN_TOOL_Y = 0.24;
 
+/**
+ * Neutral pose of each hand in the 3D scene. The camera maps the physical palm
+ * around the middle of the video frame, so holding a hand in the middle of the
+ * camera puts the virtual hand here. It is also the pose the hand glides back to
+ * whenever the camera loses it, which keeps the control predictable.
+ */
+const HAND_REST: Record<HandSide, Vec3> = {
+  Left: vec(-0.38, 0.98, 0.55),
+  Right: vec(0.14, 0.98, 0.55),
+};
+const HAND_REST_ROTATION: Record<HandSide, [number, number, number]> = {
+  Left: [-1.55, -0.16, 0],
+  Right: [-1.55, 0.16, 0],
+};
+const HAND_REST_CURLS: [number, number, number, number] = [0.12, 0.12, 0.14, 0.18];
+/** Anatomy keeps its original neutral pose and mapping untouched. */
+const ANATOMY_REST: Record<HandSide, Vec3> = {
+  Left: vec(-0.9, 1.35, 0.4),
+  Right: vec(0.9, 1.35, 0.4),
+};
+const ANATOMY_REST_ROTATION: Record<HandSide, [number, number, number]> = {
+  Left: [-0.42, -0.14, 0],
+  Right: [-0.42, 0.14, 0],
+};
+const ANATOMY_REST_CURLS: [number, number, number, number] = [0.1, 0.1, 0.12, 0.15];
+const ANATOMY_LIMITS = {
+  x: [-3.3, 3.3],
+  y: [0.42, 2.55],
+  z: [-1.35, 1.55],
+} as const;
+/** Centre of the video frame: the palm is mapped relative to this point. */
+const FRAME_CENTER = 0.5;
+/** Small dead zones remove webcam jitter without making the hand feel sticky. */
+const CAMERA_DEADZONE = 0.01;
+const DEPTH_DEADZONE = 0.025;
+const CAMERA_GAIN = { x: 4.2, y: 3.4, z: 3.2 };
+/** Visible travel range of a camera-controlled hand. */
+const HAND_LIMITS = {
+  x: [-1.6, 1.6],
+  y: [0.42, 2.2],
+  z: [-0.5, 1.45],
+} as const;
+const RETREAT_TAU = 0.2;
+
+/**
+ * Where the physical palm was when the current tracking run started. Offsets
+ * are measured from this anchor, so a hand that is shown again after a loss
+ * starts from the neutral pose and only moves when the user actually moves it.
+ */
+interface CameraAnchor {
+  x: number;
+  y: number;
+  size: number;
+}
+
+/** Ignore tiny movements around the centre, then respond linearly. */
+function deadzone(value: number, threshold: number): number {
+  const magnitude = Math.abs(value);
+  if (magnitude <= threshold) return 0;
+  return value - Math.sign(value) * threshold;
+}
+
+const restPosition = (side: HandSide, coordination: boolean) =>
+  coordination ? HAND_REST[side] : ANATOMY_REST[side];
+const restRotation = (side: HandSide, coordination: boolean) =>
+  coordination ? HAND_REST_ROTATION[side] : ANATOMY_REST_ROTATION[side];
+const restCurls = (coordination: boolean) =>
+  coordination ? HAND_REST_CURLS : ANATOMY_REST_CURLS;
+
+export interface ActionFocusState {
+  active: boolean;
+  side: HandSide;
+  /** Close-up camera pose while the assisted action plays. */
+  position: [number, number, number];
+  target: [number, number, number];
+  toolId: string;
+  toolLabel: string;
+  action: string;
+  correct: boolean;
+  /** Normalised 0..1 action progress. */
+  progress: number;
+}
+
 export interface WorldState {
   hands: Record<HandSide, HandPose>;
   tools: Record<HandSide, ToolState>;
   objects: TrainingObjectState[];
+  /** Surgical instrument currently gripped by each hand (id from SURGICAL_INSTRUMENTS). */
+  heldInstrument: Record<HandSide, string | null>;
+  /**
+   * Set by the surgical field while an instrument works automatically inside
+   * the cavity. The camera rig eases into this close-up and back out afterwards.
+   */
+  actionFocus: ActionFocusState | null;
 }
 
-function makeHand(side: HandSide): HandPose {
+function makeHand(side: HandSide, coordination: boolean): HandPose {
+  const position = { ...restPosition(side, coordination) };
   return {
-    position: vec(side === 'Left' ? -0.9 : 0.9, 1.35, 0.4),
+    position,
     velocity: vec(),
-    rotation: [-0.42, side === 'Left' ? -0.14 : 0.14, 0],
-    curls: [0.1, 0.1, 0.12, 0.15],
+    rotation: [...restRotation(side, coordination)] as [number, number, number],
+    curls: [...restCurls(coordination)] as [number, number, number, number],
     thumbCurl: 0.1,
     pinch: 1.4,
     pinchClosed: false,
@@ -65,6 +156,9 @@ function makeHand(side: HandSide): HandPose {
     trackingLost: false,
     lastSeen: 0,
     confidence: 0,
+    pinchPoint: { ...position },
+    gripForward: vec(0, 0.4, -0.92),
+    palmNormal: vec(0, -0.92, -0.4),
   };
 }
 
@@ -118,7 +212,7 @@ function demoHandTarget(side: HandSide, t: number, world: WorldState): { pos: Ve
     return {
       pos: vec(
         -0.34 + Math.sin(t * 0.8) * 0.02,
-        0.76 + Math.cos(t * 0.9) * 0.01,
+        0.74 + Math.cos(t * 0.9) * 0.01,
         0.22 + Math.sin(t * 0.7) * 0.02,
       ),
       pinch: 1.2,
@@ -132,26 +226,34 @@ function demoHandTarget(side: HandSide, t: number, world: WorldState): { pos: Ve
   // Once the instrument is in the hand, carry it to the surgical field and
   // hold the pinch while the procedure progresses.
   if (procedure.heldId === spec.id) {
+    // Long instruments reach the wound from a comfortable hand height; the
+    // gauze has no handle, so the hand itself must come down to the field.
+    // These heights put the actual working end inside the open cavity.
+    const carryY = spec.id === 'gauze' ? 0.49 : 0.575;
     return {
       pos: vec(
-        -0.12 + Math.sin(t * 1.9) * 0.018,
-        0.65 + Math.cos(t * 2.3) * 0.01,
+        -0.13 + Math.sin(t * 1.9) * 0.018,
+        carryY + Math.cos(t * 2.3) * 0.01,
         Math.cos(t * 1.7) * 0.018,
       ),
       pinch: 0.18,
     };
   }
 
-  // Otherwise return to the front table and pinch the correct instrument.
+  // Otherwise return to the front table, hover above the correct instrument,
+  // then close the pinch only when the hand is aligned over it. This avoids
+  // clipping a neighbouring instrument on the way in.
   const hand = world.hands.Right;
-  const distanceToTool = dist3(hand.position, {
-    x: spec.home[0],
-    y: spec.home[1],
-    z: spec.home[2],
-  });
+  const planar = Math.hypot(hand.position.x - spec.home[0], hand.position.z - spec.home[2]);
+  if (planar > 0.16) {
+    return {
+      pos: vec(spec.home[0], spec.home[1] + 0.28, spec.home[2]),
+      pinch: 1.25,
+    };
+  }
   return {
-    pos: vec(spec.home[0] + 0.015, spec.home[1] + 0.17, spec.home[2] + 0.01),
-    pinch: distanceToTool < 0.42 ? 0.18 : 1.25,
+    pos: vec(spec.home[0] + 0.015, spec.home[1] + 0.05, spec.home[2] + 0.01),
+    pinch: 0.18,
   };
 }
 
@@ -163,6 +265,8 @@ interface Options {
   controlMode: 'camera' | 'manual';
   autoDemo: boolean;
   running: boolean;
+  /** Coordination uses the new centred camera mapping; anatomy stays as before. */
+  coordination: boolean;
   onComplete: (metrics: SessionMetrics, score: ScoreBreakdown) => void;
   onRealHands: () => void;
 }
@@ -176,15 +280,18 @@ export function useSimulationEngine(options: Options) {
     controlMode,
     autoDemo,
     running,
+    coordination,
     onComplete,
     onRealHands,
   } = options;
 
   const objectsRef = useRef<TrainingObjectState[]>(createTrainingObjects());
   const worldRef = useRef<WorldState>({
-    hands: { Left: makeHand('Left'), Right: makeHand('Right') },
+    hands: { Left: makeHand('Left', coordination), Right: makeHand('Right', coordination) },
     tools: { Left: makeTool('Left'), Right: makeTool('Right') },
     objects: objectsRef.current,
+    heldInstrument: { Left: null, Right: null },
+    actionFocus: null,
   });
   const metricsRef = useRef<SessionMetrics>(makeMetrics(objectsRef.current.length));
   const startedAtRef = useRef<number>(performance.now());
@@ -195,19 +302,42 @@ export function useSimulationEngine(options: Options) {
     Left: new Vector3(),
     Right: new Vector3(),
   });
+  /** Low-passed palm size, used for stable forward/back (depth) control. */
+  const palmSizeRef = useRef<Record<HandSide, number>>({ Left: 0, Right: 0 });
+  const cameraAnchorRef = useRef<Record<HandSide, CameraAnchor | null>>({ Left: null, Right: null });
+  /** True right after a hand was lost: the next detection re-centres it. */
+  const recenterRef = useRef<Record<HandSide, boolean>>({ Left: false, Right: false });
   const completedRef = useRef(false);
   const lastUiRef = useRef(0);
   const onCompleteRef = useRef(onComplete);
   const onRealHandsRef = useRef(onRealHands);
-  const liveRef = useRef({ calibration, settings, controlMode, autoDemo, running });
+  const liveRef = useRef({ calibration, settings, controlMode, autoDemo, running, coordination });
 
   useEffect(() => {
     onCompleteRef.current = onComplete;
     onRealHandsRef.current = onRealHands;
   }, [onComplete, onRealHands]);
   useEffect(() => {
-    liveRef.current = { calibration, settings, controlMode, autoDemo, running };
-  }, [calibration, settings, controlMode, autoDemo, running]);
+    liveRef.current = { calibration, settings, controlMode, autoDemo, running, coordination };
+  }, [calibration, settings, controlMode, autoDemo, running, coordination]);
+
+  // A new calibration or a mode switch starts a fresh camera mapping. The
+  // first detected pose then becomes neutral around the centre of the frame.
+  useEffect(() => {
+    for (const side of SIDES) {
+      cameraAnchorRef.current[side] = null;
+      recenterRef.current[side] = false;
+      palmSizeRef.current[side] = 0;
+      prevVelocityRef.current[side].set(0, 0, 0);
+      worldRef.current.hands[side] = makeHand(side, coordination);
+      const tool = worldRef.current.tools[side];
+      tool.heldBy = null;
+      tool.tip = { ...tool.home };
+      tool.leftHome = false;
+    }
+    worldRef.current.heldInstrument = { Left: null, Right: null };
+    worldRef.current.actionFocus = null;
+  }, [calibration, controlMode, coordination]);
 
   const [snapshot, setSnapshot] = useState<UISnapshot>(() => ({
     elapsed: 0,
@@ -261,13 +391,18 @@ export function useSimulationEngine(options: Options) {
     worldRef.current.objects = fresh;
     for (const side of SIDES) {
       const prevKind = worldRef.current.tools[side].kind;
-      worldRef.current.hands[side] = makeHand(side);
+      worldRef.current.hands[side] = makeHand(side, liveRef.current.coordination);
       worldRef.current.tools[side] = makeTool(side, prevKind);
       prevVelocityRef.current[side].set(0, 0, 0);
+      palmSizeRef.current[side] = 0;
+      cameraAnchorRef.current[side] = null;
+      recenterRef.current[side] = false;
     }
     metricsRef.current = makeMetrics(fresh.length);
     startedAtRef.current = performance.now();
     completedRef.current = false;
+    worldRef.current.heldInstrument = { Left: null, Right: null };
+    worldRef.current.actionFocus = null;
   }, []);
 
   useEffect(() => {
@@ -390,20 +525,77 @@ export function useSimulationEngine(options: Options) {
             const cal = live.calibration[side];
             const center = palmCenter(lm);
             const size = palmSize(lm);
+            // Palm size is noisy frame-to-frame; a short low-pass keeps the
+            // forward/back axis calm while still following real depth changes.
+            const smoothedSize =
+              palmSizeRef.current[side] > 0
+                ? lerp(palmSizeRef.current[side], size, 0.35)
+                : size;
+            palmSizeRef.current[side] = smoothedSize;
             const sensitivity = live.settings.sensitivity;
-            targetPos = vec(
-              clamp((center.x - cal.centerX) * 4.8 * sensitivity, -3.3, 3.3),
-              clamp(1.34 + (cal.centerY - center.y) * 3.6 * sensitivity, 0.42, 2.55),
-              clamp(((size / Math.max(cal.palmSize, 0.04)) - 1) * 2.5 * sensitivity, -1.35, 1.55),
-            );
-            const roll = palmRoll(lm, side);
-            const pitch = palmPitch(lm);
-            const yaw = palmYaw(lm, side);
-            targetRotation = [
-              clamp(-0.48 + pitch * 0.45, -1.1, 0.15),
-              clamp((side === 'Left' ? -0.18 : 0.18) + yaw * 0.65 + targetPos.z * 0.1, -0.85, 0.85),
-              clamp(roll * 0.78, -1.15, 1.15),
-            ];
+            if (live.coordination) {
+              const rest = restPosition(side, true);
+              // Anchor the mapping. The first appearance after calibrating uses
+              // the middle of the video frame, so holding the hand in the centre
+              // puts the virtual hand in its neutral pose. After tracking is lost
+              // and the user shows the hand again, it re-anchors where it appears
+              // and starts from neutral instead of jumping to an old offset.
+              let anchor = cameraAnchorRef.current[side];
+              if (!anchor) {
+                const reacquired = recenterRef.current[side];
+                anchor = reacquired
+                  ? { x: center.x, y: center.y, size: smoothedSize }
+                  : { x: FRAME_CENTER, y: FRAME_CENTER, size: Math.max(cal.palmSize, 0.04) };
+                cameraAnchorRef.current[side] = anchor;
+                recenterRef.current[side] = false;
+                if (reacquired) {
+                  // Do not inherit the pinch that was active when the hand was
+                  // lost; the user has to form a new pinch in view.
+                  hand.pinch = Math.max(hand.pinch, 1.1);
+                  hand.pinchClosed = false;
+                }
+              }
+              const dx = deadzone(center.x - anchor.x, CAMERA_DEADZONE);
+              const dy = deadzone(anchor.y - center.y, CAMERA_DEADZONE);
+              const dsize = deadzone(
+                smoothedSize / Math.max(anchor.size, 0.04) - 1,
+                DEPTH_DEADZONE,
+              );
+              targetPos = vec(
+                clamp(rest.x + dx * CAMERA_GAIN.x * sensitivity, HAND_LIMITS.x[0], HAND_LIMITS.x[1]),
+                clamp(rest.y + dy * CAMERA_GAIN.y * sensitivity, HAND_LIMITS.y[0], HAND_LIMITS.y[1]),
+                // Palm closer to camera (bigger) => hand moves forward into scene;
+                // palm farther (smaller) => hand comes back toward the user.
+                clamp(rest.z - dsize * CAMERA_GAIN.z * sensitivity, HAND_LIMITS.z[0], HAND_LIMITS.z[1]),
+              );
+              const roll = palmRoll(lm, side);
+              const pitch = palmPitch(lm);
+              const yaw = palmYaw(lm, side);
+              targetRotation = [
+                clamp(-1.5 + pitch * 0.35, -2.05, -1.02),
+                clamp(
+                  (side === 'Left' ? -0.16 : 0.16) + yaw * 0.65 + (targetPos.z - rest.z) * 0.1,
+                  -0.85,
+                  0.85,
+                ),
+                clamp(roll * 0.78, -1.15, 1.15),
+              ];
+            } else {
+              // Anatomy mode keeps the original absolute mapping and pose.
+              targetPos = vec(
+                clamp((center.x - cal.centerX) * 4.8 * sensitivity, ANATOMY_LIMITS.x[0], ANATOMY_LIMITS.x[1]),
+                clamp(1.34 + (cal.centerY - center.y) * 3.6 * sensitivity, ANATOMY_LIMITS.y[0], ANATOMY_LIMITS.y[1]),
+                clamp(((smoothedSize / Math.max(cal.palmSize, 0.04)) - 1) * 2.5 * sensitivity, ANATOMY_LIMITS.z[0], ANATOMY_LIMITS.z[1]),
+              );
+              const roll = palmRoll(lm, side);
+              const pitch = palmPitch(lm);
+              const yaw = palmYaw(lm, side);
+              targetRotation = [
+                clamp(-0.48 + pitch * 0.45, -1.1, 0.15),
+                clamp((side === 'Left' ? -0.18 : 0.18) + yaw * 0.65 + targetPos.z * 0.1, -0.85, 0.85),
+                clamp(roll * 0.78, -1.15, 1.15),
+              ];
+            }
             curls = fingerCurls(lm);
             thumbCurl = thumbCurlAmount(lm);
             pinch = pinchDistance(lm);
@@ -413,10 +605,12 @@ export function useSimulationEngine(options: Options) {
           confidence = 1;
           const input = manualRef.current[side];
           const speed = 1.65 * live.settings.sensitivity;
+          const limits = live.coordination ? HAND_LIMITS : ANATOMY_LIMITS;
+          const baseRotation = restRotation(side, live.coordination);
           targetPos = vec(
-            clamp(hand.position.x + input.dx * speed * dt + input.pointerDx, -3.3, 3.3),
-            clamp(hand.position.y + input.dy * speed * dt + input.pointerDy, 0.42, 2.55),
-            clamp(hand.position.z + input.dz * speed * dt + input.pointerDz, -1.35, 1.55),
+            clamp(hand.position.x + input.dx * speed * dt + input.pointerDx, limits.x[0], limits.x[1]),
+            clamp(hand.position.y + input.dy * speed * dt + input.pointerDy, limits.y[0], limits.y[1]),
+            clamp(hand.position.z + input.dz * speed * dt + input.pointerDz, limits.z[0], limits.z[1]),
           );
           input.pointerDx = 0;
           input.pointerDy = 0;
@@ -425,7 +619,7 @@ export function useSimulationEngine(options: Options) {
           const curl = input.pinch ? 0.82 : 0.12;
           curls = [curl, curl * 0.65, curl * 0.55, curl * 0.5];
           thumbCurl = curl;
-          targetRotation = [-0.42, side === 'Left' ? -0.14 : 0.14, 0];
+          targetRotation = [...baseRotation];
         } else if (live.autoDemo) {
           detected = true;
           confidence = 0.88;
@@ -435,13 +629,19 @@ export function useSimulationEngine(options: Options) {
           const curl = pinch < 0.5 ? 0.78 : 0.14;
           curls = [curl, curl * 0.6, curl * 0.5, curl * 0.45];
           thumbCurl = curl;
-          targetRotation = [-0.48, side === 'Left' ? -0.16 : 0.16, Math.sin(demoTimeRef.current * 0.8) * 0.1];
+          targetRotation = [
+            -1.95 + Math.sin(demoTimeRef.current * 0.7) * 0.04,
+            (side === 'Left' ? -0.2 : 0.22) + Math.sin(demoTimeRef.current * 0.6) * 0.06,
+            Math.sin(demoTimeRef.current * 0.8) * 0.09,
+          ];
         }
 
         if (detected) {
           hand.lastSeen = now;
           hand.trackingLost = false;
-          const tau = 0.018 + live.settings.smoothing * 0.11;
+          // Responsive but still filtered: a lower time constant removes the
+          // rubber-band lag while the dead zone above keeps the pose stable.
+          const tau = 0.012 + live.settings.smoothing * 0.07;
           const alpha = 1 - Math.exp(-dt / tau);
           const previousPosition = { ...hand.position };
           hand.position.x = lerp(hand.position.x, targetPos.x, alpha);
@@ -479,9 +679,42 @@ export function useSimulationEngine(options: Options) {
           }
           previousVel.set(hand.velocity.x, hand.velocity.y, hand.velocity.z);
         } else if (now - hand.lastSeen > LOST_GRACE_MS) {
-          // Freeze position at last valid pose; never move randomly.
+          // The camera cannot see this hand. Release whatever it holds and
+          // glide back to the neutral centre pose instead of freezing it at
+          // the last spot (which made the hand feel stuck and then jump).
+          if (hand.pinchClosed) {
+            hand.pinchClosed = false;
+            if (live.running) onPinchUp(side, now);
+          }
+          // The next time this hand is shown it will be anchored in place and
+          // start again from the neutral pose. Before the hand has ever been
+          // seen the mapping stays anchored at the centre of the frame.
+          if (hand.lastSeen > 0) {
+            cameraAnchorRef.current[side] = null;
+            recenterRef.current[side] = true;
+            palmSizeRef.current[side] = 0;
+          }
           hand.velocity = vec();
           prevVelocityRef.current[side].set(0, 0, 0);
+          const retreat = 1 - Math.exp(-dt / RETREAT_TAU);
+          const rest = restPosition(side, live.coordination);
+          const restRot = restRotation(side, live.coordination);
+          const restCurl = restCurls(live.coordination);
+          hand.position.x = lerp(hand.position.x, rest.x, retreat);
+          hand.position.y = lerp(hand.position.y, rest.y, retreat);
+          hand.position.z = lerp(hand.position.z, rest.z, retreat);
+          hand.rotation = [
+            lerp(hand.rotation[0], restRot[0], retreat),
+            lerp(hand.rotation[1], restRot[1], retreat),
+            lerp(hand.rotation[2], restRot[2], retreat),
+          ];
+          hand.curls = hand.curls.map((c, i) =>
+            lerp(c, restCurl[i], retreat),
+          ) as [number, number, number, number];
+          hand.thumbCurl = lerp(hand.thumbCurl, 0.1, retreat);
+          hand.pinch = lerp(hand.pinch, 1.5, retreat);
+          hand.gesture = 'open';
+          hand.confidence = lerp(hand.confidence, 0, 0.1);
           if (hand.lastSeen > 0 && now - hand.lastSeen > HOLD_MS) {
             hand.trackingLost = true;
           }
@@ -489,7 +722,7 @@ export function useSimulationEngine(options: Options) {
 
         hand.present = detected || (hand.lastSeen > 0 && now - hand.lastSeen <= HOLD_MS);
 
-        if (!hand.pinchClosed && hand.present && hand.pinch < PINCH_CLOSE) {
+        if (!hand.pinchClosed && detected && hand.pinch < PINCH_CLOSE) {
           hand.pinchClosed = true;
           if (live.running) onPinchDown(side, now);
         } else if (hand.pinchClosed && (hand.pinch > PINCH_OPEN || !hand.present)) {

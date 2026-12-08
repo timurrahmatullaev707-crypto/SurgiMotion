@@ -1,9 +1,10 @@
-import { Component, Suspense, useEffect, useMemo, useRef } from 'react';
+import { Component, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import type { MutableRefObject, ReactNode } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { ContactShadows, Environment, Lightformer, OrbitControls } from '@react-three/drei';
+import { ContactShadows, Environment, OrbitControls } from '@react-three/drei';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import * as THREE from 'three';
+import { Bloom, EffectComposer, Vignette } from '@react-three/postprocessing';
 import type {
   AnatomyLayerId,
   AnatomyOrganId,
@@ -22,8 +23,11 @@ import { HandModel } from './HandModel';
 import { OperatingRoom } from './OperatingRoom';
 import { CoordinationPatient } from './CoordinationPatient';
 import { AnaesthesiaSetup, SurgicalDrape, SurgicalInstruments } from './SurgicalField';
+import { SurgicalOrganMonitor } from './SurgicalOrganMonitor';
 
 const OR_TARGET: [number, number, number] = [0.0, 0.24, 0.05];
+const BASE_FOV = 43;
+const FOCUS_FOV = 31;
 
 const OR_PRESET_VIEWS: Record<Exclude<CameraPreset, 'cinematic'>, { pos: [number, number, number]; target: [number, number, number] }> = {
   default: { pos: [1.6, 2.25, 3.35], target: OR_TARGET },
@@ -39,6 +43,124 @@ const ANATOMY_PRESET_VIEWS: Record<Exclude<CameraPreset, 'cinematic'>, { pos: [n
   top: { pos: [0, 4.6, 1.3], target: [0, 1.35, 0] },
 };
 
+/**
+ * Warm, focused surgical key light that pools over the open field. This
+ * replaces the flat, even "game" lighting with a real operating-theatre
+ * falloff and casts soft shadows from the hands and instruments.
+ */
+function SurgicalFieldLight() {
+  const lightRef = useRef<THREE.SpotLight>(null);
+  const targetRef = useRef<THREE.Object3D>(null);
+
+  useEffect(() => {
+    if (lightRef.current && targetRef.current) {
+      lightRef.current.target = targetRef.current;
+      targetRef.current.updateMatrixWorld();
+    }
+  }, []);
+
+  return (
+    <>
+      <object3D ref={targetRef} position={[-0.13, 0.5, 0]} />
+      <spotLight
+        ref={lightRef}
+        position={[0.08, 3.05, -0.55]}
+        angle={0.52}
+        penumbra={0.9}
+        intensity={12}
+        distance={8}
+        decay={1.7}
+        color="#fff4e2"
+        castShadow
+        shadow-mapSize={[1024, 1024]}
+        shadow-bias={-0.0004}
+        shadow-camera-near={0.6}
+        shadow-camera-far={9}
+      />
+      {/* Faint volumetric shaft under the lamp heads: adds depth, not haze. */}
+      <mesh position={[0.08, 1.9, -0.55]} renderOrder={2}>
+        <coneGeometry args={[0.7, 2.8, 32, 1, true]} />
+        <meshBasicMaterial
+          color="#fff1d8"
+          transparent
+          opacity={0.022}
+          blending={THREE.AdditiveBlending}
+          depthWrite={false}
+          side={THREE.DoubleSide}
+        />
+      </mesh>
+    </>
+  );
+}
+
+/** Cinematic bloom + vignette used on the high-quality tier. */
+function CinematicEffects({ enabled }: { enabled: boolean }) {
+  if (!enabled) return null;
+  return (
+    <EffectComposer multisampling={4} enableNormalPass={false}>
+      <Bloom
+        intensity={0.8}
+        luminanceThreshold={0.74}
+        luminanceSmoothing={0.3}
+        mipmapBlur
+        radius={0.68}
+        resolutionScale={0.5}
+      />
+      <Vignette offset={0.28} darkness={0.55} eskil={false} />
+    </EffectComposer>
+  );
+}
+
+/**
+ * Safety net for weaker GPUs: sample the real frame rate after the first
+ * shader-compile warm-up and drop the (expensive) cinematic pass if the scene
+ * cannot hold a smooth frame rate. Visual quality degrades gracefully instead
+ * of the whole demo stuttering on Demo Day.
+ */
+function PerfGuard({ onLowFps }: { onLowFps: () => void }) {
+  const frames = useRef(0);
+  const start = useRef(0);
+  const done = useRef(false);
+
+  useFrame(({ clock }) => {
+    if (done.current) return;
+    const t = clock.elapsedTime;
+    if (start.current === 0) {
+      start.current = t;
+      return;
+    }
+    // Ignore the first 2s (asset upload + shader compilation).
+    if (t - start.current < 2) return;
+    frames.current += 1;
+    const elapsed = t - start.current - 2;
+    if (elapsed >= 3) {
+      done.current = true;
+      if (frames.current / elapsed < 26) onLowFps();
+    }
+  });
+
+  return null;
+}
+
+/**
+ * Software WebGL (SwiftShader / llvmpipe, e.g. headless CI or a VM without a
+ * GPU) cannot afford the post-processing stack. Detect it once and fall back
+ * to a lighter pipeline so the simulation never turns into a slideshow.
+ */
+function detectSoftwareRenderer(): boolean {
+  try {
+    const canvas = document.createElement('canvas');
+    const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
+    if (!gl) return true;
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const name = ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : '';
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return /swiftshader|llvmpipe|softpipe|software|microsoft basic render/i.test(name);
+  } catch {
+    return false;
+  }
+}
+
 function CameraRig({
   preset,
   module,
@@ -46,6 +168,7 @@ function CameraRig({
   selectedOrgan,
   compareActive,
   manualDragging,
+  worldRef,
 }: {
   preset: CameraPreset;
   module: WorkspaceModule;
@@ -53,12 +176,21 @@ function CameraRig({
   selectedOrgan: AnatomyOrganId | null;
   compareActive: boolean;
   manualDragging: boolean;
+  worldRef: MutableRefObject<WorldState>;
 }) {
   const { camera } = useThree();
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
   const desiredPos = useRef(new THREE.Vector3(...OR_PRESET_VIEWS.default.pos));
   const desiredTarget = useRef(new THREE.Vector3(...OR_PRESET_VIEWS.default.target));
   const animating = useRef(false);
+  const savedView = useRef<{
+    pos: THREE.Vector3;
+    target: THREE.Vector3;
+    preset: CameraPreset;
+  } | null>(null);
+  const focusActiveRef = useRef(false);
+  const focusGoal = useMemo(() => new THREE.Vector3(), []);
+  const focusTarget = useMemo(() => new THREE.Vector3(), []);
 
   useEffect(() => {
     if (module === 'coordination') {
@@ -94,9 +226,90 @@ function CameraRig({
     }
   }, [preset, module, isolatedOrgan, selectedOrgan, compareActive]);
 
+  // Dev-only camera introspection for the headless visual probes.
+  useEffect(() => {
+    if (!import.meta.env.DEV) return;
+    const key = '__surgicalCamera';
+    (window as unknown as Record<string, unknown>)[key] = () => ({
+      position: camera.position.toArray(),
+      target: controlsRef.current?.target.toArray() ?? null,
+      preset,
+    });
+    return () => {
+      delete (window as unknown as Record<string, unknown>)[key];
+    };
+  }, [camera, preset]);
+
   useFrame(({ clock }, dt) => {
     const controls = controlsRef.current;
     if (!controls) return;
+    const perspective = camera as THREE.PerspectiveCamera;
+
+    // Assisted in-cavity work: glide into a close-up of the wound, hold while
+    // the instrument performs the action, then return to the previous view.
+    if (module === 'coordination') {
+      const focus = worldRef.current.actionFocus;
+      if (focus?.active) {
+        if (!focusActiveRef.current) {
+          savedView.current = {
+            pos: camera.position.clone(),
+            target: controls.target.clone(),
+            preset,
+          };
+          focusActiveRef.current = true;
+        }
+        // OrbitControls normally keeps the camera at least 1.1 m away; allow
+        // the much closer surgical close-up while the assist is running.
+        controls.minDistance = 0.24;
+        focusTarget.set(...focus.target);
+        focusGoal.set(...focus.position);
+        // Gentle push-in as the action reaches its end.
+        focusGoal.lerp(focusTarget, 0.06 * focus.progress);
+        const k = 1 - Math.exp(-dt * 5.5);
+        camera.position.lerp(focusGoal, k);
+        controls.target.lerp(focusTarget, k);
+        // Narrow the lens as well, so the working end and tissue fill the view
+        // without pushing the camera into the hands.
+        perspective.fov = THREE.MathUtils.lerp(perspective.fov, FOCUS_FOV, k);
+        perspective.updateProjectionMatrix();
+        controls.update();
+        return;
+      }
+      if (focusActiveRef.current) {
+        focusActiveRef.current = false;
+        const saved = savedView.current;
+        savedView.current = null;
+        if (saved) {
+          if (preset !== saved.preset && preset !== 'cinematic') {
+            // The pupil chose another preset while the close-up was running.
+            desiredPos.current.set(...OR_PRESET_VIEWS[preset].pos);
+            desiredTarget.current.set(...OR_PRESET_VIEWS[preset].target);
+          } else {
+            desiredPos.current.copy(saved.pos);
+            desiredTarget.current.copy(saved.target);
+          }
+          animating.current = true;
+        }
+      }
+      // Keep the relaxed minimum distance until the camera is back out.
+      if (
+        controls.minDistance < 1.1 &&
+        camera.position.distanceTo(controls.target) > 1.02
+      ) {
+        controls.minDistance = 1.1;
+      }
+      // Restore the normal lens after the close-up ends.
+      if (!focusActiveRef.current && Math.abs(perspective.fov - BASE_FOV) > 0.02) {
+        perspective.fov = THREE.MathUtils.lerp(
+          perspective.fov,
+          BASE_FOV,
+          1 - Math.exp(-dt * 4.5),
+        );
+        if (Math.abs(perspective.fov - BASE_FOV) < 0.02) perspective.fov = BASE_FOV;
+        perspective.updateProjectionMatrix();
+      }
+    }
+
     if (preset === 'cinematic' && !manualDragging) {
       const t = clock.getElapsedTime() * 0.24;
       const goal =
@@ -275,18 +488,25 @@ export function SurgicalScene({
   onSelectCoordinationOrgan,
 }: SurgicalSceneProps) {
   const webglReady = useMemo(() => supportsWebGL(), []);
+  const softwareRenderer = useMemo(() => detectSoftwareRenderer(), []);
+  const forceCinematic = useMemo(
+    () => typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('fx') === '1',
+    [],
+  );
+  const [cinematicDropped, setCinematicDropped] = useState(false);
   const fallback = <Canvas2DFallback worldRef={worldRef} />;
 
   if (!webglReady) return fallback;
 
   const isHigh = quality === 'high';
+  const cinematic = isHigh && !cinematicDropped && (forceCinematic || !softwareRenderer);
 
   return (
     <SceneBoundary fallback={fallback}>
       <Canvas
-        shadows
-        dpr={isHigh ? [1, 1.5] : [1, 1.15]}
-        camera={{ position: [0, 1.65, 4.8], fov: 43, near: 0.1, far: 60 }}
+        shadows="soft"
+        dpr={softwareRenderer ? [0.75, 1] : isHigh ? [1, 1.55] : [1, 1.15]}
+        camera={{ position: [0, 1.65, 4.8], fov: BASE_FOV, near: 0.1, far: 60 }}
         gl={{
           antialias: true,
           powerPreference: 'high-performance',
@@ -306,7 +526,7 @@ export function SurgicalScene({
           intensity={2.25}
           color="#f0f8ff"
           castShadow
-          shadow-mapSize={isHigh ? [1024, 1024] : [512, 512]}
+          shadow-mapSize={isHigh && !softwareRenderer ? [2048, 2048] : [512, 512]}
           shadow-camera-left={-7}
           shadow-camera-right={7}
           shadow-camera-top={7}
@@ -317,13 +537,15 @@ export function SurgicalScene({
         <pointLight position={[-4.5, 3, 2]} intensity={16} distance={12} color="#2a8dd8" />
         <pointLight position={[4.5, 2.7, -1]} intensity={12} distance={11} color="#818cf8" />
 
-        <Environment resolution={128}>
-          <Lightformer form="rect" intensity={2.1} color="#e0f2fe" position={[0, 5, 2]} rotation={[Math.PI / 2, 0, 0]} scale={[8, 4, 1]} />
-          <Lightformer form="rect" intensity={1.4} color="#bae6fd" position={[-5, 2, 3]} rotation={[0, Math.PI / 2, 0]} scale={[5, 4, 1]} />
-          <Lightformer form="rect" intensity={1.1} color="#c7d2fe" position={[5, 2, -2]} rotation={[0, -Math.PI / 2, 0]} scale={[5, 4, 1]} />
-        </Environment>
-
         <Suspense fallback={null}>
+          {/* Real CC0 HDRI (Poly Haven, "studio_small_08") drives physically
+              correct reflections on skin, steel and glass. Kept at a modest
+              intensity so the dark operating-theatre mood is preserved. */}
+          <Environment
+            files="/models/env/studio_small_08_1k.hdr"
+            environmentIntensity={isHigh ? 0.55 : 0.4}
+            background={false}
+          />
           <OperatingRoom variant={module === 'coordination' ? 'coordination' : 'anatomy'} />
           {module === 'coordination' ? (
             <>
@@ -336,9 +558,14 @@ export function SurgicalScene({
               />
               <SurgicalDrape visible={coordinationView === 'external'} />
               <AnaesthesiaSetup />
-              <SurgicalInstruments worldRef={worldRef} />
+              <SurgicalFieldLight />
+              {/* Pose the hands before the instruments: their per-frame callbacks
+                  run in mount order, and the instruments read the hands' pinch
+                  point to seat the tool. This removes the one-frame grip lag. */}
               <HandModel side="Left" worldRef={worldRef} />
               <HandModel side="Right" worldRef={worldRef} />
+              <SurgicalInstruments worldRef={worldRef} />
+              <SurgicalOrganMonitor />
             </>
           ) : (
             <>
@@ -363,7 +590,7 @@ export function SurgicalScene({
             </>
           )}
 
-          {isHigh && (
+          {isHigh && !softwareRenderer && (
             <ContactShadows
               position={[0, module === 'coordination' ? -0.905 : -0.9, 0]}
               opacity={module === 'coordination' ? 0.5 : 0.42}
@@ -383,7 +610,11 @@ export function SurgicalScene({
           selectedOrgan={selectedOrgan}
           compareActive={!!compareOrgans}
           manualDragging={manualDragging}
+          worldRef={worldRef}
         />
+
+        {cinematic && <PerfGuard onLowFps={() => setCinematicDropped(true)} />}
+        {cinematic && <CinematicEffects enabled={cinematic} />}
       </Canvas>
     </SceneBoundary>
   );

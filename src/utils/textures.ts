@@ -40,6 +40,7 @@ export function getClinicalTileTexture(): THREE.CanvasTexture {
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(8, 8);
+  tex.anisotropy = 8;
   tex.colorSpace = THREE.SRGBColorSpace;
   cachedTileMap = tex;
   return tex;
@@ -65,6 +66,7 @@ export function getBrushedMetalTexture(): THREE.CanvasTexture {
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(2, 2);
+  tex.anisotropy = 8;
   cachedMetalMap = tex;
   return tex;
 }
