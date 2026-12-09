@@ -1,1 +1,12 @@
 node_modules
+dist
+tsconfig.tsbuildinfo
+*.tsbuildinfo
+.vercel
+
+# Headless verification runs (screenshots/reports)
+scripts/clinical-*/
+scripts/cavity-check/
+scripts/cavity-visual/
+scripts/coord-check/
+scripts/chrome-profile/
