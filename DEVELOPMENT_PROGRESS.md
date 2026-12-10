@@ -25,4 +25,7 @@
 - [x] **8-bosqich: Klinik amaliyot (5 holat)**
   - Bemor kartasi, vitallar, tashxis, davolash yo‘li va bosqichma-bosqich operatsiya bilan 5 ta rotatsiyali kasallik holati qo‘shildi.
   - Har bir holatda 7 ta asbob ishlatiladi; keyingi qadam faqat joriy qadam bajarilgach ochiladi. Natija ekranida mini-tekshiruv va “Keyingi bemor” mavjud.
+  - Kasalliklar tartibi tasodifiy: tugatilgan holatlar qayta chiqmaydi, progress `localStorage`da saqlanadi.
+  - Joriy qadam uchun kerakli asbob yuqoridagi yo‘l-yo‘riqda va steril stolda “SHU ASBOB KERAK” belgisi bilan ajratiladi.
+  - Klinik oynalar to‘liq qoplovchi quyuq fon bilan ochiladi, shuning uchun matn har doim o‘qiladi.
   - Demo Day taqdimoti olib tashlandi.

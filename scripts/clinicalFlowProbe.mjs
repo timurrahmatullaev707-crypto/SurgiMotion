@@ -143,6 +143,12 @@ if (MODE === 'intro') {
     report.roadmapSteps = await evaluate(
       `document.querySelector('[data-clinical-intro]')?.innerText.match(/^\\s*\\d+\\s*$/gm)?.length ?? 0`,
     );
+    report.introBackground = await evaluate(`(() => {
+      const el = document.querySelector('[data-clinical-intro]');
+      if (!el) return null;
+      const style = getComputedStyle(el);
+      return { backgroundColor: style.backgroundColor, opacity: style.opacity };
+    })()`);
     await shot('clinical-intro.png');
 
     const started = await evaluate(
@@ -171,6 +177,9 @@ if (MODE === 'intro') {
       };
     })()`);
     report.introClosed = await evaluate(`!document.querySelector('[data-clinical-intro]')`);
+    report.requiredToolText = await evaluate(
+      `!!document.querySelector('[data-procedure-status]')?.innerText.match(/shu asbob kerak/i)`,
+    );
     report.stepOneVisible = await evaluate(
       `!!document.querySelector('[data-procedure-status]')?.innerText.match(/1-qadam/i)`,
     );
@@ -184,6 +193,7 @@ if (MODE === 'intro') {
     typeof report.introCase === 'string' &&
     report.started === true &&
     report.introClosed === true &&
+    report.requiredToolText === true &&
     report.stepOneVisible === true &&
     report.futureStepsHidden === true &&
     consoleErrors.length === 0;

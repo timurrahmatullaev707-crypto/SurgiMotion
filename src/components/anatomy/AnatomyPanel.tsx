@@ -135,7 +135,7 @@ export function AnatomyPanel({
     const targetOrgan = ANATOMY_ORGANS[targetId];
 
     return (
-      <div data-ui-interactive className="pointer-events-auto rounded-2xl border border-white/10 bg-[#07142a]/88 p-4 shadow-glass backdrop-blur-xl">
+      <div data-ui-interactive className="pointer-events-auto rounded-2xl border border-white/10 bg-[#07142a]/95 p-4 shadow-glass backdrop-blur-xl">
         <div className="flex items-start gap-3">
           <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-cyan-400/15 text-cyan-300">
             <HelpCircle size={18} />
@@ -221,7 +221,7 @@ export function AnatomyPanel({
       : selection?.subName;
 
   return (
-    <div data-ui-interactive className="pointer-events-auto flex flex-col gap-3 rounded-2xl border border-white/10 bg-[#07142a]/88 p-3.5 shadow-glass backdrop-blur-xl">
+    <div data-ui-interactive className="pointer-events-auto flex flex-col gap-3 rounded-2xl border border-white/10 bg-[#07142a]/95 p-3.5 shadow-glass backdrop-blur-xl">
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-center gap-2.5">
           <div className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-sky-400/15 text-sky-300">

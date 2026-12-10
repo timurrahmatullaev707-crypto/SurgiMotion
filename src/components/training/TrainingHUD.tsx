@@ -41,7 +41,7 @@ export function TrainingHUD({
     <div className="pointer-events-none absolute bottom-4 left-1/2 z-10 w-[min(94vw,720px)] -translate-x-1/2">
       <div
         data-ui-interactive
-        className="pointer-events-auto mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#07142a]/88 px-2.5 py-1.5 shadow-glass backdrop-blur-xl"
+        className="pointer-events-auto mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#07142a]/90 px-2.5 py-1.5 shadow-glass backdrop-blur-xl"
       >
         <span className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
           <Camera size={12} className="text-sky-400" /> Kamera

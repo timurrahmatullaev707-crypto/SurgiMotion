@@ -81,13 +81,13 @@ export function ClinicalCaseResult({
       exit={{ opacity: 0 }}
       data-ui-interactive
       data-clinical-result={clinicalCase.id}
-      className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-[#020610]/80 p-4 backdrop-blur-md"
+      className="pointer-events-auto fixed inset-0 z-40 flex items-center justify-center bg-[#071626] p-4"
     >
       <motion.div
         initial={{ y: 24, scale: 0.985 }}
         animate={{ y: 0, scale: 1 }}
         transition={{ type: 'spring', stiffness: 200, damping: 24 }}
-        className="max-h-[94vh] w-full max-w-3xl overflow-y-auto rounded-3xl border border-white/10 bg-gradient-to-br from-[#0c1b33]/96 to-[#050c18]/98 shadow-glass"
+        className="max-h-[94vh] w-full max-w-3xl overflow-y-auto rounded-3xl border border-sky-400/15 bg-gradient-to-br from-[#102542] to-[#091426] shadow-glass"
       >
         <div className="flex items-center justify-between gap-3 border-b border-white/10 px-6 py-4">
           <div className="flex items-center gap-3">

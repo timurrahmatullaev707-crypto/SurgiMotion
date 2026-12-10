@@ -45,7 +45,7 @@ export function SurgicalProcedurePanel() {
       data-procedure-phase={procedure.phaseIndex}
       data-procedure-progress={Math.round(procedure.progress)}
       data-procedure-held={procedure.heldLabel ?? ''}
-      className="pointer-events-auto rounded-2xl border border-white/10 bg-[#07142a]/88 p-4 shadow-glass backdrop-blur-xl"
+      className="pointer-events-auto rounded-2xl border border-white/10 bg-[#07142a]/95 p-4 shadow-glass backdrop-blur-xl"
     >
       <div className="flex items-start gap-3">
         <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-rose-400/15 text-rose-300">
@@ -122,6 +122,18 @@ export function SurgicalProcedurePanel() {
             <span className="rounded-full bg-sky-400/15 px-1.5 py-0.5 text-[8px] font-semibold text-sky-200">
               {currentPhase.instrumentLabel}
             </span>
+          </div>
+          <div className="mt-2 flex items-center gap-2 rounded-lg border border-cyan-300/45 bg-cyan-400/[0.12] px-2.5 py-2">
+            <span className="relative flex h-2.5 w-2.5 shrink-0">
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-cyan-300 opacity-70" />
+              <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-cyan-300" />
+            </span>
+            <div className="min-w-0">
+              <p className="text-[8px] font-bold uppercase tracking-[0.14em] text-cyan-200/90">
+                Shu asbob kerak · stolda belgilangan
+              </p>
+              <p className="truncate text-[12px] font-bold text-white">{currentPhase.instrumentLabel}</p>
+            </div>
           </div>
           <p className="mt-1.5 text-[11px] font-medium leading-snug text-white">
             {currentPhase.instruction}

@@ -16,8 +16,8 @@ import {
   getProcedureSnapshot,
   resetProcedure,
   subscribeProcedureReset,
-  useProcedureSnapshot,
   updateProcedure,
+  useProcedureSnapshot,
 } from '../../simulation/procedure';
 import { getClinicalCase } from '../../data/clinicalCases';
 
@@ -1292,7 +1292,83 @@ function SurgicalInstrumentTable() {
   );
 }
 
+function roundedRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  radius: number,
+) {
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + width - radius, y);
+  ctx.quadraticCurveTo(x + width, y, x + width, y + radius);
+  ctx.lineTo(x + width, y + height - radius);
+  ctx.quadraticCurveTo(x + width, y + height, x + width - radius, y + height);
+  ctx.lineTo(x + radius, y + height);
+  ctx.quadraticCurveTo(x, y + height, x, y + height - radius);
+  ctx.lineTo(x, y + radius);
+  ctx.quadraticCurveTo(x, y, x + radius, y);
+  ctx.closePath();
+}
+
+/**
+ * Canvas-generated label for the tool required by the active step. Drawn
+ * locally (no remote font request) so the tray marker always renders, even
+ * offline during a live demo.
+ */
+function createRequiredToolTexture(label: string, accent: string): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 144;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  roundedRectPath(ctx, 8, 8, 496, 128, 28);
+  ctx.fillStyle = 'rgba(6, 22, 38, 0.94)';
+  ctx.fill();
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = accent;
+  ctx.stroke();
+
+  roundedRectPath(ctx, 26, 28, 8, 88, 4);
+  ctx.fillStyle = accent;
+  ctx.fill();
+
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#7dd3fc';
+  ctx.font = '600 26px "Segoe UI", system-ui, sans-serif';
+  ctx.fillText('SHU ASBOB KERAK', 50, 50);
+
+  ctx.fillStyle = '#f4fbff';
+  ctx.font = '700 50px "Segoe UI", system-ui, sans-serif';
+  ctx.fillText(label.toUpperCase(), 48, 98);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+function RequiredToolBadge({ label, accent }: { label: string; accent: string }) {
+  const texture = useMemo(() => createRequiredToolTexture(label, accent), [label, accent]);
+  useEffect(() => () => texture?.dispose(), [texture]);
+  if (!texture) return null;
+  return (
+    <sprite scale={[0.29, 0.0816, 1]} renderOrder={5}>
+      <spriteMaterial map={texture} transparent depthWrite={false} toneMapped={false} />
+    </sprite>
+  );
+}
+
 export function SurgicalInstruments({ worldRef }: { worldRef: MutableRefObject<WorldState> }) {
+  const procedure = useProcedureSnapshot();
+  const activePhase = SURGICAL_PHASES[Math.min(procedure.phaseIndex, SURGICAL_PHASES.length - 1)] ?? SURGICAL_PHASES[0];
+  const requiredInstrumentId = procedure.completed ? null : (activePhase?.instrument ?? null);
   const groupRefs = useRef<Array<THREE.Group | null>>([]);
   const heldRef = useRef<Record<HandSide, number | null>>({ Left: null, Right: null });
   const prevPinchRef = useRef<Record<HandSide, boolean>>({ Left: false, Right: false });
@@ -2151,28 +2227,45 @@ export function SurgicalInstruments({ worldRef }: { worldRef: MutableRefObject<W
   return (
     <group>
       <SurgicalInstrumentTable />
-      {/* Sterile tray guide rings */}
-      {SURGICAL_INSTRUMENTS.map((item, index) => (
-        <mesh
-          key={`guide-${item.id}`}
-          ref={(node) => {
-            guideMeshesRef.current[index] = node;
-          }}
-          position={[item.home[0], SURGICAL_TABLE.matY + 0.0015, item.home[2]]}
-          rotation={[-Math.PI / 2, 0, 0]}
-        >
-          <ringGeometry args={[0.032, 0.044, 22]} />
-          <meshBasicMaterial
-            ref={(node) => {
-              guideMatsRef.current[index] = node;
-            }}
-            color={item.accent}
-            transparent
-            opacity={0.4}
-            depthWrite={false}
-          />
-        </mesh>
-      ))}
+      {/* Sterile tray guide rings + required-tool marker. */}
+      {SURGICAL_INSTRUMENTS.map((item, index) => {
+        const required = item.id === requiredInstrumentId;
+        return (
+          <group key={`guide-${item.id}`}>
+            <mesh
+              ref={(node) => {
+                guideMeshesRef.current[index] = node;
+              }}
+              position={[item.home[0], SURGICAL_TABLE.matY + 0.0015, item.home[2]]}
+              rotation={[-Math.PI / 2, 0, 0]}
+            >
+              <ringGeometry args={[0.032, 0.044, 22]} />
+              <meshBasicMaterial
+                ref={(node) => {
+                  guideMatsRef.current[index] = node;
+                }}
+                color={item.accent}
+                transparent
+                opacity={0.4}
+                depthWrite={false}
+              />
+            </mesh>
+            {required && (
+              <group position={[item.home[0], SURGICAL_TABLE.matY + 0.14, item.home[2]]}>
+                <RequiredToolBadge label={item.label} accent="#7dd3fc" />
+                <mesh position={[0, -0.0755, 0]}>
+                  <cylinderGeometry args={[0.0016, 0.0016, 0.069, 8]} />
+                  <meshBasicMaterial color="#7dd3fc" transparent opacity={0.85} />
+                </mesh>
+                <mesh position={[0, -0.11, 0]}>
+                  <sphereGeometry args={[0.005, 10, 10]} />
+                  <meshBasicMaterial color="#7dd3fc" transparent opacity={0.95} />
+                </mesh>
+              </group>
+            )}
+          </group>
+        );
+      })}
 
       {SURGICAL_INSTRUMENTS.map((item, index) => (
         <group

@@ -152,9 +152,11 @@ export function getCompletedCaseIds(): string[] {
   return completedCaseIds;
 }
 
-/** First case that has not been finished yet, or null when all are done. */
+/** A random case that has not been finished yet, or null when all are done. */
 export function getRecommendedCaseId(): string | null {
-  return CLINICAL_CASES.find((item) => !completedCaseIds.includes(item.id))?.id ?? null;
+  const remaining = CLINICAL_CASES.filter((item) => !completedCaseIds.includes(item.id));
+  if (remaining.length === 0) return null;
+  return remaining[Math.floor(Math.random() * remaining.length)].id;
 }
 
 export function updateProcedure(patch: Partial<ProcedureSnapshot>) {

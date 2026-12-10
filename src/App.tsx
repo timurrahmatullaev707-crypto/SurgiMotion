@@ -348,7 +348,7 @@ export default function App() {
 
   const restartClinicalRotation = () => {
     resetClinicalProgress();
-    const first = CLINICAL_CASES[0].id;
+    const first = getRecommendedCaseId() ?? CLINICAL_CASES[0].id;
     startCase(first);
     completedCaseRef.current = null;
     setBriefingCaseId(first);
