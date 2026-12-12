@@ -29,3 +29,10 @@
   - Joriy qadam uchun kerakli asbob yuqoridagi yo‘l-yo‘riqda va steril stolda “SHU ASBOB KERAK” belgisi bilan ajratiladi.
   - Klinik oynalar to‘liq qoplovchi quyuq fon bilan ochiladi, shuning uchun matn har doim o‘qiladi.
   - Demo Day taqdimoti olib tashlandi.
+
+- [x] **9-bosqich: Realizm qatlami (asbob, yara, bemor, yorug'lik, ovoz)**
+  - **Asbob va yara:** kesma chizig'i asta-sekin ochiladi, qon tomchilari va ko'lmak paydo bo'ladi, gemostaz ularni to'xtatadi, salfetka surtib tozalaydi. Qaychi/pinset jag'lari ochilib-yopiladi, qisqich bajaradi, tikuv izlari qoladi.
+  - **Bemor va monitor:** `src/simulation/vitals.ts` kasallik bazasidan jonli HR/SpO₂/AB/T° hosil qiladi. Xato asbob puls va bosimni oshiradi, gemostaz/tikuv barqarorlashtiradi. Monitor jonli EKG chizig'i, trend va holat yorlig'ini ko'rsatadi; panelda ham jonli ko'rsatkichlar chiqadi.
+  - **Material, yorug'lik, kamera:** to'qima/metall/qo'lqop materiallari yaxshilandi, fokusli operatsion chiroq va qizil yara nuri qo'shildi, kamera yengil tebranish va xatoda orqaga siljish oladi.
+  - **Ovoz:** `src/utils/audio.ts` WebAudio orqali asbob ovozi, monitor bipi, muvaffaqiyat/xato signallari; sozlamalardagi `sound` bilan yoqib/o'chiriladi.
+  - To'liq klinik oqim (kirish → 7 qadam → natija → mini-tekshiruv → keyingi bemor) headless brauzerda tekshirildi: konsol xatolari yo'q.

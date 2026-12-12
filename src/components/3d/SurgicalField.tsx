@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import type { MutableRefObject } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { HandSide } from '../../types';
 import type { WorldState } from '../../hooks/useSimulationEngine';
 import { clamp, lerp } from '../../utils/math';
+import { playCue, type AudioCue } from '../../utils/audio';
 import { getMedicalFabricTexture, getBrushedMetalTexture } from '../../utils/textures';
 import {
   SURGICAL_INSTRUMENTS,
@@ -137,6 +138,17 @@ const TOOL_ACTIONS: Record<SurgicalInstrumentId, string> = {
   needle_holder: 'tikuv qo‘yilmoqda',
   retractor: 'yara chetlari tortilmoqda',
   gauze: 'maydon tozalanmoqda',
+};
+
+/** Which procedural sound plays when each instrument starts its action. */
+const INSTRUMENT_CUE: Record<SurgicalInstrumentId, AudioCue> = {
+  scalpel: 'scalpel',
+  forceps: 'clamp',
+  scissors: 'scissors',
+  hemostat: 'clamp',
+  needle_holder: 'suture',
+  retractor: 'gauze',
+  gauze: 'gauze',
 };
 
 /** Is a working tip (blade, jaw, pad) inside the open abdominal cavity? */
@@ -750,6 +762,266 @@ function CasePathology() {
   );
 }
 
+/**
+ * Visible wound feedback that follows the instrument actions:
+ *  - the scalpel leaves a growing incision line with a bright blade glint,
+ *  - a small amount of bleeding appears until the hemostat controls it,
+ *  - the cavity floor darkens with a thin pool that clears as the wound closes,
+ *  - the final gauze pass sweeps a clean streak across the tissue bed.
+ * Kept deliberately discreet and low-detail for an educational simulator.
+ */
+function WoundEffects() {
+  const trailRef = useRef<THREE.Group>(null);
+  const poolRef = useRef<THREE.Mesh>(null);
+  const wipeRef = useRef<THREE.Group>(null);
+  const glintRefs = useRef<Array<THREE.Mesh | null>>([]);
+  const dropRefs = useRef<Array<THREE.Mesh | null>>([]);
+
+  const trailMat = useMemo(
+    () =>
+      new THREE.MeshStandardMaterial({
+        color: '#6f2426',
+        roughness: 0.56,
+        metalness: 0.02,
+        emissive: '#3a0b0c',
+        emissiveIntensity: 0.6,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      }),
+    [],
+  );
+  const trailEdgeMat = useMemo(
+    () =>
+      new THREE.MeshStandardMaterial({
+        color: '#c07a6c',
+        roughness: 0.84,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      }),
+    [],
+  );
+  const poolMat = useMemo(
+    () =>
+      new THREE.MeshPhysicalMaterial({
+        color: '#5d1614',
+        roughness: 0.28,
+        metalness: 0.02,
+        clearcoat: 0.7,
+        clearcoatRoughness: 0.24,
+        emissive: '#230504',
+        emissiveIntensity: 0.45,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      }),
+    [],
+  );
+  const dropMat = useMemo(
+    () =>
+      new THREE.MeshPhysicalMaterial({
+        color: '#8f2f2c',
+        roughness: 0.3,
+        clearcoat: 0.65,
+        clearcoatRoughness: 0.3,
+        emissive: '#2b0807',
+        emissiveIntensity: 0.5,
+      }),
+    [],
+  );
+  const glintMat = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        color: '#f4fdff',
+        transparent: true,
+        opacity: 0.85,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+    [],
+  );
+  const wipeMat = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        color: '#edf7f7',
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      }),
+    [],
+  );
+
+  useEffect(
+    () => () => {
+      trailMat.dispose();
+      trailEdgeMat.dispose();
+      poolMat.dispose();
+      dropMat.dispose();
+      glintMat.dispose();
+      wipeMat.dispose();
+    },
+    [trailMat, trailEdgeMat, poolMat, dropMat, glintMat, wipeMat],
+  );
+
+  const drops = useMemo(
+    () =>
+      Array.from({ length: 9 }, (_, index) => {
+        const t = index / 8 - 0.5;
+        return {
+          x: CAVITY.x + t * CAVITY.rx * 1.15,
+          z: CAVITY.z + ((index % 3) - 1) * CAVITY.rz * 0.16,
+          y: CAVITY.floorY + 0.011,
+          size: 0.0042 + (index % 4) * 0.0007,
+        };
+      }),
+    [],
+  );
+
+  useFrame(({ clock }) => {
+    const procedure = getProcedureSnapshot();
+    const time = clock.elapsedTime;
+    const incise = instrumentFraction(procedure, 'scalpel');
+    const hemostasis = instrumentFraction(procedure, 'hemostat');
+    const closure = instrumentFraction(procedure, 'needle_holder');
+    const phase = SURGICAL_PHASES[
+      Math.min(procedure.phaseIndex, SURGICAL_PHASES.length - 1)
+    ];
+    const gauzePhase = !procedure.completed && phase?.instrument === 'gauze';
+
+    // Growing incision line on the closed skin island. It fades away as the
+    // wound opens and the recessed cavity takes over.
+    const trailVisible = incise > 0.002 && incise < 0.92 && !procedure.completed;
+    if (trailRef.current) {
+      trailRef.current.visible = trailVisible;
+      if (trailVisible) {
+        trailRef.current.scale.x = Math.max(0.02, incise);
+      }
+    }
+    const trailOpacity = trailVisible
+      ? clamp(incise * 1.8, 0, 0.95) * (1 - incise * 0.55)
+      : 0;
+    trailMat.opacity = trailOpacity;
+    trailEdgeMat.opacity = trailOpacity * 0.55;
+
+    for (let i = 0; i < glintRefs.current.length; i++) {
+      const glint = glintRefs.current[i];
+      if (!glint) continue;
+      glint.visible = trailVisible && incise > 0.03;
+      glint.position.x = (i === 0 ? -1 : 1) * incise * CAVITY.rx * 0.84;
+      glint.position.z = i === 0 ? 0.0025 : -0.0025;
+      glint.scale.setScalar(0.0009 + Math.sin(time * 6 + i) * 0.00025 + incise * 0.0006);
+    }
+
+    // Bleeding appears once the skin is open and is controlled by the clamp,
+    // then stops completely during closure.
+    const bleed =
+      clamp((incise - 0.16) * 2.4, 0, 1) *
+      clamp(1 - hemostasis * 1.12, 0, 1) *
+      clamp(1 - closure * 1.25, 0, 1) *
+      (procedure.completed ? 0 : 1);
+    for (let i = 0; i < dropRefs.current.length; i++) {
+      const drop = dropRefs.current[i];
+      if (!drop) continue;
+      const pulse = 0.72 + Math.sin(time * 2.1 + i * 1.7) * 0.28;
+      const amount = bleed * pulse;
+      drop.visible = amount > 0.035;
+      drop.scale.setScalar(Math.max(0.0001, drops[i].size * amount));
+      drop.position.y = drops[i].y + Math.sin(time * 1.5 + i) * 0.0008;
+    }
+    if (poolRef.current) {
+      const pool = bleed * (0.85 + Math.sin(time * 0.8) * 0.15);
+      poolRef.current.visible = pool > 0.02;
+      poolRef.current.scale.set(
+        Math.max(0.001, CAVITY.rx * 0.44 * pool),
+        Math.max(0.001, CAVITY.rz * 0.34 * pool),
+        1,
+      );
+      poolMat.opacity = clamp(0.34 * pool, 0, 0.34);
+    }
+
+    // Final gauze pass: a soft clean sweep travels across the tissue bed.
+    if (wipeRef.current) {
+      wipeRef.current.visible = gauzePhase;
+      if (gauzePhase) {
+        const sweep = (time * 0.55) % 1;
+        wipeRef.current.position.set(
+          CAVITY.x - CAVITY.rx * 0.6 + sweep * CAVITY.rx * 1.2,
+          CAVITY.floorY + 0.013,
+          CAVITY.z + Math.sin(sweep * Math.PI * 2) * 0.006,
+        );
+        wipeMat.opacity = 0.08 + Math.sin(sweep * Math.PI) * 0.12;
+      }
+    }
+  });
+
+  return (
+    <group>
+      {/* Incision trail on the skin island, revealed from the centre out. */}
+      <group ref={trailRef} position={[CAVITY.x, CAVITY.rimY + 0.0042, CAVITY.z]} visible={false}>
+        <mesh>
+          <boxGeometry args={[CAVITY.rx * 1.7, 0.0016, 0.0034]} />
+          <primitive object={trailMat} attach="material" />
+        </mesh>
+        <mesh position={[0, 0.0004, 0.0024]}>
+          <boxGeometry args={[CAVITY.rx * 1.68, 0.001, 0.0018]} />
+          <primitive object={trailEdgeMat} attach="material" />
+        </mesh>
+        {[-1, 1].map((side, index) => (
+          <mesh
+            key={`glint-${side}`}
+            ref={(node) => {
+              glintRefs.current[index] = node;
+            }}
+            visible={false}
+          >
+            <sphereGeometry args={[1, 8, 6]} />
+            <primitive object={glintMat} attach="material" />
+          </mesh>
+        ))}
+      </group>
+
+      {/* Thin, wet pool under the bleeding point. */}
+      <mesh
+        ref={poolRef}
+        position={[CAVITY.x, CAVITY.floorY + 0.0042, CAVITY.z]}
+        rotation={[-Math.PI / 2, 0, 0]}
+        visible={false}
+      >
+        <circleGeometry args={[1, 26]} />
+        <primitive object={poolMat} attach="material" />
+      </mesh>
+
+      {/* Droplets along the open wound edge. */}
+      {drops.map((drop, index) => (
+        <mesh
+          key={`drop-${index}`}
+          ref={(node) => {
+            dropRefs.current[index] = node;
+          }}
+          position={[drop.x, drop.y, drop.z]}
+          visible={false}
+        >
+          <sphereGeometry args={[1, 8, 6]} />
+          <primitive object={dropMat} attach="material" />
+        </mesh>
+      ))}
+
+      {/* Gauze wipe streak. */}
+      <group ref={wipeRef} visible={false} rotation={[-Math.PI / 2, 0, 0]}>
+        <mesh scale={[CAVITY.rx * 0.5, CAVITY.rz * 0.2, 1]}>
+          <circleGeometry args={[1, 22]} />
+          <primitive object={wipeMat} attach="material" />
+        </mesh>
+        <mesh position={[0, -0.0012, 0]} scale={[CAVITY.rx * 0.3, CAVITY.rz * 0.1, 1]}>
+          <circleGeometry args={[1, 18]} />
+          <primitive object={wipeMat} attach="material" />
+        </mesh>
+      </group>
+    </group>
+  );
+}
+
 export function SurgicalDrape({ visible }: { visible: boolean }) {
   const drapeMat = useMemo(
     () =>
@@ -856,6 +1128,7 @@ export function SurgicalDrape({ visible }: { visible: boolean }) {
       {/* Real open cavity: instruments work down inside it, not above it. */}
       <AbdominalCavity />
       <CasePathology />
+      <WoundEffects />
 
       {/* Completed procedure: sterile dressing over the closed field */}
       <CompletedDressing />
@@ -1039,19 +1312,29 @@ export function AnaesthesiaSetup() {
 
 type InstrumentKind = SurgicalInstrumentId;
 
+type InstrumentPart = 'jawA' | 'jawB';
+
 function InstrumentMesh({
   kind,
   steel,
   accent,
+  index,
+  onPart,
 }: {
   kind: InstrumentKind;
   steel: THREE.Material;
   accent: string;
+  index: number;
+  onPart?: (index: number, part: InstrumentPart, node: THREE.Group | null) => void;
 }) {
   const accentMat = useMemo(
     () => new THREE.MeshStandardMaterial({ color: accent, metalness: 0.55, roughness: 0.32 }),
     [accent],
   );
+
+  const register = (part: InstrumentPart) => (node: THREE.Group | null) => {
+    onPart?.(index, part, node);
+  };
 
   if (kind === 'gauze') {
     return (
@@ -1097,8 +1380,13 @@ function InstrumentMesh({
         <mesh position={[0, 0.055, 0]} rotation={[Math.PI / 2, 0, 0]} material={steel}>
           <cylinderGeometry args={[0.012, 0.012, 0.016, 12]} />
         </mesh>
-        {[0.16, -0.16].map((angle) => (
-          <group key={angle} rotation={[0, 0, angle]} position={[0, 0.055, 0]}>
+        {[0.16, -0.16].map((angle, partIndex) => (
+          <group
+            key={angle}
+            ref={register(partIndex === 0 ? 'jawA' : 'jawB')}
+            rotation={[0, 0, angle]}
+            position={[0, 0.055, 0]}
+          >
             <mesh position={[0, -0.12, 0]} castShadow material={steel}>
               <boxGeometry args={[0.012, 0.2, 0.006]} />
             </mesh>
@@ -1117,8 +1405,8 @@ function InstrumentMesh({
   if (kind === 'forceps') {
     return (
       <group>
-        {[0.045, -0.045].map((x) => (
-          <group key={x} rotation={[0, 0, x]}>
+        {[0.045, -0.045].map((x, partIndex) => (
+          <group key={x} ref={register(partIndex === 0 ? 'jawA' : 'jawB')} rotation={[0, 0, x]}>
             <mesh position={[0, 0.03, 0]} castShadow material={steel}>
               <cylinderGeometry args={[0.006, 0.008, 0.38, 8]} />
             </mesh>
@@ -1140,8 +1428,8 @@ function InstrumentMesh({
   if (kind === 'hemostat') {
     return (
       <group>
-        {[0.05, -0.05].map((x) => (
-          <group key={x} rotation={[0, 0, x]}>
+        {[0.05, -0.05].map((x, partIndex) => (
+          <group key={x} ref={register(partIndex === 0 ? 'jawA' : 'jawB')} rotation={[0, 0, x]}>
             <mesh position={[0, 0.02, 0]} castShadow material={steel}>
               <boxGeometry args={[0.013, 0.34, 0.012]} />
             </mesh>
@@ -1171,10 +1459,16 @@ function InstrumentMesh({
         <mesh position={[0, -0.08, 0]} castShadow material={steel}>
           <boxGeometry args={[0.018, 0.16, 0.014]} />
         </mesh>
-        {[0.01, -0.01].map((x) => (
-          <mesh key={x} position={[x, -0.17, 0]} castShadow material={steel}>
-            <boxGeometry args={[0.012, 0.06, 0.012]} />
-          </mesh>
+        {[0.01, -0.01].map((x, partIndex) => (
+          <group
+            key={x}
+            ref={register(partIndex === 0 ? 'jawA' : 'jawB')}
+            position={[x, -0.17, 0]}
+          >
+            <mesh castShadow material={steel}>
+              <boxGeometry args={[0.012, 0.06, 0.012]} />
+            </mesh>
+          </group>
         ))}
         <mesh position={[0.02, -0.2, 0]} rotation={[Math.PI / 2, 0, 0.5]} material={steel}>
           <torusGeometry args={[0.035, 0.003, 6, 20, Math.PI * 1.25]} />
@@ -1428,6 +1722,33 @@ export function SurgicalInstruments({ worldRef }: { worldRef: MutableRefObject<W
   const workingTip = useMemo(() => new THREE.Vector3(), []);
   const activeTip = useMemo(() => new THREE.Vector3(), []);
   const seatDebugRef = useRef<Record<string, number[]>>({});
+  /** Articulated jaw/ring groups, one pair per instrument that has them. */
+  const partRefs = useRef<
+    Array<{
+      kind: InstrumentKind;
+      jawA?: THREE.Group | null;
+      jawB?: THREE.Group | null;
+      open: number;
+    }>
+  >([]);
+  const errorsRef = useRef(0);
+  const errorCueAtRef = useRef(0);
+
+  const registerPart = useCallback(
+    (index: number, part: InstrumentPart, node: THREE.Group | null) => {
+      const spec = SURGICAL_INSTRUMENTS[index];
+      if (!spec) return;
+      const entry =
+        partRefs.current[index] ?? { kind: spec.id, open: 0 };
+      entry[part] = node;
+      if (node && node.userData.jawBase == null) {
+        // Capture the authored rest angle once; it persists across re-renders.
+        node.userData.jawBase = node.rotation.z;
+      }
+      partRefs.current[index] = entry;
+    },
+    [],
+  );
 
   const steel = useMemo(
     () => {
@@ -1478,6 +1799,14 @@ export function SurgicalInstruments({ worldRef }: { worldRef: MutableRefObject<W
       lastFocusRef.current = null;
       focusUntilRef.current = 0;
       armingStateRef.current = null;
+      errorsRef.current = 0;
+      errorCueAtRef.current = 0;
+      for (const entry of partRefs.current) {
+        if (!entry) continue;
+        entry.open = 0;
+        if (entry.jawA) entry.jawA.rotation.z = entry.jawA.userData.jawBase ?? entry.jawA.rotation.z;
+        if (entry.jawB) entry.jawB.rotation.z = entry.jawB.userData.jawBase ?? entry.jawB.rotation.z;
+      }
       if (tipFxRef.current) tipFxRef.current.visible = false;
       for (let i = 0; i < SURGICAL_INSTRUMENTS.length; i++) {
         const group = groupRefs.current[i];
@@ -1618,12 +1947,14 @@ export function SurgicalInstruments({ worldRef }: { worldRef: MutableRefObject<W
           assistExitRef.current[side] = false;
           const spec = SURGICAL_INSTRUMENTS[best];
           world.heldInstrument[side] = spec.id;
+          playCue('pickup');
           const phase = SURGICAL_PHASES[Math.min(phaseRef.current, SURGICAL_PHASES.length - 1)];
           const operationDone = getProcedureSnapshot().completed;
           updateProcedure({
             heldId: spec.id,
             heldLabel: spec.label,
             status: 'holding',
+            errors: errorsRef.current,
             message: operationDone
               ? `${spec.label} olindi. Operatsiya yakunlandi — qorin ichida mashq qilishingiz mumkin.`
               : spec.id === phase.instrument
@@ -1632,16 +1963,18 @@ export function SurgicalInstruments({ worldRef }: { worldRef: MutableRefObject<W
           });
         }
       } else if (!down && wasDown) {
-        const idx = heldRef.current[side];
+          const idx = heldRef.current[side];
         if (idx != null) {
           heldRef.current[side] = null;
           world.heldInstrument[side] = null;
           assistArmRef.current[side] = 0;
+          playCue('drop');
           const phase = SURGICAL_PHASES[Math.min(phaseRef.current, SURGICAL_PHASES.length - 1)];
           updateProcedure({
             heldId: null,
             heldLabel: null,
             status: 'idle',
+            errors: errorsRef.current,
             message: phase.instruction,
           });
         }
@@ -1899,6 +2232,15 @@ export function SurgicalInstruments({ worldRef }: { worldRef: MutableRefObject<W
           const duration =
             (isCorrect ? ASSIST.workSeconds : ASSIST.freeSeconds) * 1000;
           const action = isCorrect ? phase.action : TOOL_ACTIONS[spec.id];
+          if (isCorrect) {
+            playCue(INSTRUMENT_CUE[spec.id]);
+          } else if (now > errorCueAtRef.current) {
+            // Wrong tool locked on the field: count it once and let the patient
+            // monitor show the physiological response.
+            errorCueAtRef.current = now + 1500;
+            errorsRef.current += 1;
+            playCue('error');
+          }
           assistRef.current = {
             side,
             index: idx,
@@ -1958,6 +2300,7 @@ export function SurgicalInstruments({ worldRef }: { worldRef: MutableRefObject<W
     if (progressRef.current >= 100 && phaseRef.current < SURGICAL_PHASES.length) {
       const phase = SURGICAL_PHASES[phaseRef.current];
       usedRef.current = [...usedRef.current, phase.instrument];
+      playCue('success');
       if (heldSide) {
         heldRef.current[heldSide] = null;
         world.heldInstrument[heldSide] = null;
@@ -1974,6 +2317,7 @@ export function SurgicalInstruments({ worldRef }: { worldRef: MutableRefObject<W
           status: 'complete',
           completed: true,
           used: [...usedRef.current],
+          errors: errorsRef.current,
           message: 'Operatsiya muvaffaqiyatli yakunlandi. Bemor barqaror.',
         });
       } else {
@@ -1985,6 +2329,7 @@ export function SurgicalInstruments({ worldRef }: { worldRef: MutableRefObject<W
           heldLabel: null,
           status: 'idle',
           used: [...usedRef.current],
+          errors: errorsRef.current,
           message: `Keyingi bosqich: ${next.instruction}`,
         });
       }
@@ -2052,6 +2397,45 @@ export function SurgicalInstruments({ worldRef }: { worldRef: MutableRefObject<W
       homeQuat.setFromEuler(homeEuler);
       group.quaternion.slerp(homeQuat, k);
       group.scale.setScalar(lerp(group.scale.x, 1 + hover[i] * 0.05, 0.16));
+    }
+
+    // Articulate the jaws/rings while an instrument is doing its action. The
+    // rest angle is captured once when the group mounts, so the motion is a
+    // small, believable opening around the authored pose.
+    const articulateAssist = assistRef.current;
+    const articulateIndex =
+      articulateAssist?.index ?? (inCavityTool && heldIndex != null ? heldIndex : null);
+    const articulateT = articulateAssist
+      ? clamp((now - articulateAssist.start) / Math.max(1, articulateAssist.duration), 0, 1)
+      : 0;
+    for (let i = 0; i < partRefs.current.length; i++) {
+      const entry = partRefs.current[i];
+      if (!entry) continue;
+      const active = articulateIndex === i;
+      let target = 0;
+      if (active) {
+        const free = Math.abs(Math.sin(now * 0.004));
+        if (entry.kind === 'scissors') {
+          target = 0.05 + (articulateAssist ? Math.abs(Math.sin(articulateT * Math.PI * 5)) * 0.1 : free * 0.04);
+        } else if (entry.kind === 'forceps') {
+          target = 0.025 + (articulateAssist ? Math.abs(Math.sin(articulateT * Math.PI * 4)) * 0.095 : free * 0.035);
+        } else if (entry.kind === 'hemostat') {
+          // Open, then snap onto the vessel and hold compression.
+          const clampMotion = articulateAssist
+            ? Math.max(0, Math.sin(articulateT * Math.PI)) * 0.11
+            : free * 0.03;
+          target = 0.012 + clampMotion;
+        } else if (entry.kind === 'needle_holder') {
+          target = 0.012 + (articulateAssist ? Math.abs(Math.sin(articulateT * Math.PI * 6)) * 0.032 : free * 0.012);
+        }
+      }
+      entry.open = lerp(entry.open, target, 1 - Math.exp(-dt / 0.05));
+      if (entry.jawA) {
+        entry.jawA.rotation.z = (entry.jawA.userData.jawBase ?? 0) + entry.open;
+      }
+      if (entry.jawB) {
+        entry.jawB.rotation.z = (entry.jawB.userData.jawBase ?? 0) - entry.open;
+      }
     }
 
     // Live field ring feedback. While a tool is arming, the rim turns amber
@@ -2203,6 +2587,7 @@ export function SurgicalInstruments({ worldRef }: { worldRef: MutableRefObject<W
         current.message !== message ||
         current.phaseIndex !== Math.min(phaseRef.current, SURGICAL_PHASES.length) ||
         current.completed !== completed ||
+        current.errors !== errorsRef.current ||
         current.used.length !== usedRef.current.length ||
         (current.assist?.toolId ?? null) !== (assistSnapshot?.toolId ?? null) ||
         (current.assist?.correct ?? null) !== (assistSnapshot?.correct ?? null) ||
@@ -2217,6 +2602,7 @@ export function SurgicalInstruments({ worldRef }: { worldRef: MutableRefObject<W
           status,
           message,
           completed,
+          errors: errorsRef.current,
           used: [...usedRef.current],
           assist: assistSnapshot,
         });
@@ -2277,7 +2663,13 @@ export function SurgicalInstruments({ worldRef }: { worldRef: MutableRefObject<W
           rotation={HOME_ROTATION(item.angle)}
         >
           <group scale={item.scale}>
-            <InstrumentMesh kind={item.id} steel={steel} accent={item.accent} />
+            <InstrumentMesh
+              kind={item.id}
+              steel={steel}
+              accent={item.accent}
+              index={index}
+              onPart={registerPart}
+            />
           </group>
         </group>
       ))}

@@ -38,6 +38,7 @@ import { AnatomyAssistant } from './components/assistant/AnatomyAssistant';
 import { QUIZ_ORGAN_IDS } from './data/anatomy';
 import { CLINICAL_CASES } from './data/clinicalCases';
 import { clamp, detectHandGesture, fingerCurls, palmCenter, pinchDistance, thumbCurlAmount } from './utils/math';
+import { setAudioEnabled } from './utils/audio';
 import {
   getActiveCaseId,
   getCompletedCaseIds,
@@ -210,6 +211,11 @@ export default function App() {
   useEffect(() => () => {
     if (organTimerRef.current !== null) window.clearTimeout(organTimerRef.current);
   }, []);
+
+  // Keep the procedural theatre audio in step with the settings toggle.
+  useEffect(() => {
+    setAudioEnabled(settings.sound);
+  }, [settings.sound]);
 
   const updateSettings = (patch: Partial<Settings>) => setSettings((prev) => ({ ...prev, ...patch }));
 

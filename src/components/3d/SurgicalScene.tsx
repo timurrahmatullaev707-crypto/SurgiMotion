@@ -24,6 +24,7 @@ import { OperatingRoom } from './OperatingRoom';
 import { CoordinationPatient } from './CoordinationPatient';
 import { AnaesthesiaSetup, SurgicalDrape, SurgicalInstruments } from './SurgicalField';
 import { SurgicalOrganMonitor } from './SurgicalOrganMonitor';
+import { getProcedureSnapshot } from '../../simulation/procedure';
 
 const OR_TARGET: [number, number, number] = [0.0, 0.24, 0.05];
 const BASE_FOV = 43;
@@ -65,9 +66,9 @@ function SurgicalFieldLight() {
       <spotLight
         ref={lightRef}
         position={[0.08, 3.05, -0.55]}
-        angle={0.52}
-        penumbra={0.9}
-        intensity={12}
+        angle={0.42}
+        penumbra={0.82}
+        intensity={16}
         distance={8}
         decay={1.7}
         color="#fff4e2"
@@ -76,6 +77,26 @@ function SurgicalFieldLight() {
         shadow-bias={-0.0004}
         shadow-camera-near={0.6}
         shadow-camera-far={9}
+      />
+      {/* Cooler counter-fill from the far side keeps steel edges and glove
+          folds from disappearing into the shadow side of the wound. */}
+      <spotLight
+        position={[-1.4, 2.4, 1.2]}
+        angle={0.6}
+        penumbra={1}
+        intensity={5.5}
+        distance={7}
+        decay={1.9}
+        color="#dbeafe"
+      />
+      {/* Warm bounce right over the field: brings out the wet sheen on blood,
+          tissue and instrument tips without washing out the drapes. */}
+      <pointLight
+        position={[0.02, 1.05, 0.32]}
+        intensity={2.4}
+        distance={2.4}
+        decay={2}
+        color="#ffd9b8"
       />
       {/* Faint volumetric shaft under the lamp heads: adds depth, not haze. */}
       <mesh position={[0.08, 1.9, -0.55]} renderOrder={2}>
@@ -191,6 +212,8 @@ function CameraRig({
   const focusActiveRef = useRef(false);
   const focusGoal = useMemo(() => new THREE.Vector3(), []);
   const focusTarget = useMemo(() => new THREE.Vector3(), []);
+  const lastErrorsRef = useRef(0);
+  const shakeRef = useRef(0);
 
   useEffect(() => {
     if (module === 'coordination') {
@@ -244,6 +267,13 @@ function CameraRig({
     const controls = controlsRef.current;
     if (!controls) return;
     const perspective = camera as THREE.PerspectiveCamera;
+
+    // A wrong tool triggers a short, subtle camera recoil; it settles quickly
+    // and never fights the pupil's own orbit controls.
+    const errorsNow = getProcedureSnapshot().errors;
+    if (errorsNow > lastErrorsRef.current) shakeRef.current = 1;
+    lastErrorsRef.current = errorsNow;
+    shakeRef.current = Math.max(0, shakeRef.current - dt * 2.4);
 
     // Assisted in-cavity work: glide into a close-up of the wound, hold while
     // the instrument performs the action, then return to the previous view.
@@ -332,6 +362,18 @@ function CameraRig({
       if (camera.position.distanceTo(desiredPos.current) < 0.04) {
         animating.current = false;
       }
+    }
+
+    // Handheld micro-sway so the static surgical camera still feels alive,
+    // plus the error recoil above. Both offsets are tiny and re-applied each
+    // frame after OrbitControls has updated its spherical position.
+    if (module === 'coordination' && !manualDragging && !animating.current) {
+      const t = clock.elapsedTime;
+      const swayX = Math.sin(t * 0.6) * 0.0048 + Math.sin(t * 1.73) * 0.0016;
+      const swayY = Math.cos(t * 0.51) * 0.0032;
+      const shake = shakeRef.current;
+      camera.position.x += swayX + Math.sin(t * 37) * 0.012 * shake;
+      camera.position.y += swayY + Math.cos(t * 41) * 0.01 * shake;
     }
   });
 

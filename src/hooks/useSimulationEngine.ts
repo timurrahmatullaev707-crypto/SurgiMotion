@@ -17,6 +17,7 @@ import type {
 } from '../types';
 import { createTrainingObjects, SIDE_TOOL, TOOL_HOMES } from '../data/training';
 import { SURGICAL_INSTRUMENTS } from '../data/surgicalInstruments';
+import { playTone } from '../utils/audio';
 import { SURGICAL_PHASES, getProcedureSnapshot } from '../simulation/procedure';
 import { scoreSession } from '../simulation/scoring';
 import {
@@ -365,24 +366,9 @@ export function useSimulationEngine(options: Options) {
   }));
 
   const beep = useCallback((frequency: number) => {
-    if (!liveRef.current.settings.sound) return;
-    try {
-      const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!Ctx) return;
-      const context = new Ctx();
-      const oscillator = context.createOscillator();
-      const gain = context.createGain();
-      oscillator.type = 'sine';
-      oscillator.frequency.value = frequency;
-      gain.gain.setValueAtTime(0.04, context.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.0001, context.currentTime + 0.12);
-      oscillator.connect(gain).connect(context.destination);
-      oscillator.start();
-      oscillator.stop(context.currentTime + 0.13);
-      oscillator.onended = () => void context.close();
-    } catch {
-      // Audio is optional.
-    }
+    // Reuse the shared procedural audio engine (single AudioContext, honours
+    // the header sound toggle) instead of creating a context per tone.
+    playTone(frequency);
   }, []);
 
   const reset = useCallback(() => {

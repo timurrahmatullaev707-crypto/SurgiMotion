@@ -1,4 +1,5 @@
 import { motion } from 'framer-motion';
+import { useMemo } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -20,6 +21,7 @@ import {
   resetProcedure,
   useProcedureSnapshot,
 } from '../../simulation/procedure';
+import { deriveVitals } from '../../simulation/vitals';
 
 export function SurgicalProcedurePanel() {
   const procedure = useProcedureSnapshot();
@@ -35,6 +37,7 @@ export function SurgicalProcedurePanel() {
   const donePhases = procedure.completed ? phases : phases.slice(0, procedure.phaseIndex);
   const remaining = procedure.completed ? 0 : Math.max(0, phaseCount - procedure.phaseIndex - 1);
   const stepNumber = Math.min(procedure.phaseIndex + 1, phaseCount);
+  const vitals = useMemo(() => deriveVitals(procedure), [procedure]);
 
   return (
     <div
@@ -87,6 +90,52 @@ export function SurgicalProcedurePanel() {
             <p className="mt-0.5 text-[8px] text-slate-600">{vital.unit}</p>
           </div>
         ))}
+      </div>
+
+      {/* Live derived physiology: reacts to wrong tools and to stabilising steps. */}
+      <div
+        data-patient-status={vitals.status}
+        data-patient-hr={vitals.hr}
+        data-patient-spo2={vitals.spo2}
+        className="mt-2 rounded-lg border p-2"
+        style={{
+          borderColor: `${vitals.statusColor}55`,
+          backgroundColor: `${vitals.statusColor}12`,
+        }}
+      >
+        <div className="flex items-center justify-between text-[9px] font-semibold uppercase tracking-wider">
+          <span className="flex items-center gap-1.5" style={{ color: vitals.statusColor }}>
+            <span
+              className="h-1.5 w-1.5 animate-pulse rounded-full"
+              style={{ backgroundColor: vitals.statusColor }}
+            />
+            Bemor · {vitals.statusLabel}
+          </span>
+          <span className="font-mono text-slate-300">
+            {vitals.trend === 'rising' ? '▲' : vitals.trend === 'falling' ? '▼' : '•'}{' '}
+            {vitals.stability}%
+          </span>
+        </div>
+        <div className="mt-1.5 grid grid-cols-4 gap-1.5 font-mono text-[11px]">
+          <div>
+            <p className="text-[7px] uppercase tracking-wider text-slate-500">Yurak</p>
+            <p className="font-bold text-emerald-300">{vitals.hr}</p>
+          </div>
+          <div>
+            <p className="text-[7px] uppercase tracking-wider text-slate-500">SpO₂</p>
+            <p className="font-bold text-sky-300">{vitals.spo2}%</p>
+          </div>
+          <div>
+            <p className="text-[7px] uppercase tracking-wider text-slate-500">AB</p>
+            <p className="font-bold text-slate-200">
+              {vitals.bpSys}/{vitals.bpDia}
+            </p>
+          </div>
+          <div>
+            <p className="text-[7px] uppercase tracking-wider text-slate-500">T°</p>
+            <p className="font-bold text-amber-300">{vitals.temp.toFixed(1)}</p>
+          </div>
+        </div>
       </div>
 
       <div className="mt-3 flex items-center justify-between text-[10px]">

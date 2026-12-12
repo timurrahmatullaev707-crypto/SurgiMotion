@@ -5,8 +5,11 @@ import { RoundedBox } from '@react-three/drei';
 import { SkeletonUtils } from 'three-stdlib';
 import * as THREE from 'three';
 import { ANATOMY_ORGANS } from '../../data/anatomy';
+import type { SurgicalInstrumentId } from '../../data/surgicalInstruments';
 import { SURGICAL_PHASES, getProcedureSnapshot } from '../../simulation/procedure';
+import { deriveVitals, type LiveVitals } from '../../simulation/vitals';
 import { getOrganicBumpTexture } from '../../utils/textures';
+import { playCue } from '../../utils/audio';
 
 const SMALL_INTESTINE_NAMES = new Set(['duodenum', 'jejunum', 'ileum']);
 const LARGE_INTESTINE_NAMES = new Set([
@@ -175,13 +178,29 @@ function buildOrganScene(
   return { scene, camera, target, center, distance, materials: [...materials] };
 }
 
+/** One P-QRS-T cycle sampled at 0..1, for the moving monitor trace. */
+function ecgSample(u: number): number {
+  if (u < 0.1) return Math.sin((u / 0.1) * Math.PI) * 7;
+  if (u < 0.2) return 0;
+  if (u < 0.24) return -Math.sin(((u - 0.2) / 0.04) * Math.PI) * 10;
+  if (u < 0.3) return Math.sin(((u - 0.24) / 0.06) * Math.PI) * 34;
+  if (u < 0.36) return -Math.sin(((u - 0.3) / 0.06) * Math.PI) * 9;
+  if (u < 0.44) return 0;
+  if (u < 0.6) return Math.sin(((u - 0.44) / 0.16) * Math.PI) * 10;
+  return 0;
+}
+
 function drawOverlay(
   canvas: HTMLCanvasElement,
   phaseLabel: string,
   phaseIndex: number,
+  phaseCount: number,
+  instrument: SurgicalInstrumentId | null,
   progress: number,
   completed: boolean,
   blink: boolean,
+  vitals: LiveVitals,
+  time: number,
 ) {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
@@ -201,19 +220,80 @@ function drawOverlay(
   ctx.fillStyle = 'rgba(255, 244, 232, 0.022)';
   for (let y = 0; y < h; y += 4) ctx.fillRect(0, y, w, 1);
 
-  // The operative mark is drawn on the organ feed itself, so the pupil sees
-  // the procedure happen on the monitor: cut, retract, suture, then dress.
+  // The operative mark is drawn on the organ feed itself. It is driven by the
+  // active instrument, so every clinical case (with its own step order) shows
+  // the right action on the monitor.
   const markX = w * 0.5;
-  const markY = h * 0.52;
-  const phase = Math.min(phaseIndex, SURGICAL_PHASES.length - 1);
+  const markY = h * 0.54;
   const p = completed ? 1 : Math.max(0, Math.min(1, progress / 100));
   const maxLen = w * 0.3;
+
+  const drawOpenWound = (spread = 1) => {
+    const open = maxLen;
+    ctx.strokeStyle = 'rgba(46, 5, 4, 0.92)';
+    ctx.lineWidth = 20 + spread * 3;
+    ctx.beginPath();
+    ctx.moveTo(-open * 0.5, 0);
+    ctx.lineTo(open * 0.5, 0);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(160, 52, 44, 0.9)';
+    ctx.lineWidth = 13 + spread * 2;
+    ctx.beginPath();
+    ctx.moveTo(-open * 0.5, 0);
+    ctx.lineTo(open * 0.5, 0);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(232, 166, 150, 0.75)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-open * 0.5, -8);
+    ctx.lineTo(open * 0.5, -8);
+    ctx.stroke();
+    return open;
+  };
+
   ctx.save();
   ctx.translate(markX, markY);
   ctx.rotate(-0.09);
   ctx.lineCap = 'round';
 
-  if (!completed && phase === 0) {
+  if (completed || instrument === 'gauze') {
+    // Sterile dressing closes the field. During the gauze step it slides in.
+    const grow = completed ? 1 : 0.2 + p * 0.8;
+    if (!completed) {
+      ctx.strokeStyle = `rgba(58, 6, 5, ${0.5 * (1 - p)})`;
+      ctx.lineWidth = 9;
+      ctx.beginPath();
+      ctx.moveTo(-maxLen * 0.5, 0);
+      ctx.lineTo(maxLen * 0.5, 0);
+      ctx.stroke();
+    }
+    ctx.fillStyle = 'rgba(20, 8, 6, 0.32)';
+    ctx.beginPath();
+    ctx.roundRect(-maxLen * 0.42 * grow + 4, -38 + 5, maxLen * 0.84 * grow, 76, 14);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(232, 240, 240, 0.96)';
+    ctx.beginPath();
+    ctx.roundRect(-maxLen * 0.42 * grow, -38, maxLen * 0.84 * grow, 76, 14);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(184, 198, 201, 0.9)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    if (grow > 0.5) {
+      ctx.strokeStyle = 'rgba(206, 216, 218, 0.85)';
+      ctx.lineWidth = 1.4;
+      for (let i = -2; i <= 2; i++) {
+        ctx.beginPath();
+        ctx.moveTo(-maxLen * 0.4 * grow, i * 14);
+        ctx.lineTo(maxLen * 0.4 * grow, i * 14 - 3);
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#5f757a';
+      ctx.font = 'bold 15px Arial, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('STERIL BOG‘LAM', 0, 6);
+      ctx.textAlign = 'left';
+    }
+  } else if (instrument === 'scalpel') {
     // Scalpel opening the abdominal wall.
     const open = maxLen * (0.26 + 0.74 * p);
     ctx.strokeStyle = 'rgba(58, 6, 5, 0.9)';
@@ -237,34 +317,23 @@ function drawOverlay(
     ctx.beginPath();
     ctx.ellipse(0, 7, open * 0.48, 6, 0, 0, Math.PI * 2);
     ctx.fill();
-  } else if (!completed && phase === 1) {
+  } else if (instrument === 'retractor') {
     // Open wound held apart by two small retractors.
-    const open = maxLen;
-    ctx.strokeStyle = 'rgba(46, 5, 4, 0.92)';
-    ctx.lineWidth = 20;
-    ctx.beginPath();
-    ctx.moveTo(-open * 0.5, 0);
-    ctx.lineTo(open * 0.5, 0);
-    ctx.stroke();
-    ctx.strokeStyle = 'rgba(160, 52, 44, 0.9)';
-    ctx.lineWidth = 13;
-    ctx.beginPath();
-    ctx.moveTo(-open * 0.5, 0);
-    ctx.lineTo(open * 0.5, 0);
-    ctx.stroke();
+    const open = drawOpenWound(0.4 + p * 0.6);
+    const spread = 0.5 + p * 0.28;
     ctx.strokeStyle = 'rgba(232, 166, 150, 0.85)';
     ctx.lineWidth = 2;
     for (const side of [-1, 1]) {
       ctx.beginPath();
-      ctx.moveTo((open * 0.5 - 8) * side, -9);
-      ctx.lineTo((open * 0.5 + 6) * side, -18);
+      ctx.moveTo((open * spread - 8) * side, -9);
+      ctx.lineTo((open * spread + 6) * side, -18);
       ctx.stroke();
       ctx.fillStyle = '#c8d6da';
       ctx.beginPath();
-      ctx.roundRect((open * 0.5 + 2) * side - 5, -27, 10, 16, 3);
+      ctx.roundRect((open * spread + 2) * side - 5, -27, 10, 16, 3);
       ctx.fill();
     }
-  } else if (!completed && phase === 2) {
+  } else if (instrument === 'needle_holder') {
     // Suture line closing from the middle outwards.
     const open = maxLen;
     const gap = 18 * (1 - p * 0.82);
@@ -297,36 +366,45 @@ function drawOverlay(
       ctx.quadraticCurveTo(sx, 2, sx - 5, 9);
       ctx.stroke();
     }
-  } else {
-    // Sterile dressing covers the finished incision.
-    ctx.fillStyle = 'rgba(20, 8, 6, 0.32)';
+  } else if (instrument === 'hemostat') {
+    // Bleeding point being controlled by the clamp.
+    drawOpenWound(1);
+    const bleed = Math.max(0.08, 1 - p * 0.95);
+    ctx.fillStyle = `rgba(104, 20, 16, ${0.62 * bleed})`;
     ctx.beginPath();
-    ctx.roundRect(-maxLen * 0.42 + 4, -38 + 5, maxLen * 0.84, 76, 14);
+    ctx.ellipse(0, -1, 12 + bleed * 10, 6 + bleed * 5, 0, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = 'rgba(232, 240, 240, 0.96)';
+    ctx.save();
+    ctx.rotate(-0.22);
+    ctx.fillStyle = '#cdd9dd';
+    ctx.fillRect(-2.2, -26, 4.4, 22);
+    ctx.rotate(0.44);
+    ctx.fillRect(-2.2, -26, 4.4, 22);
+    ctx.restore();
+  } else if (instrument === 'forceps' || instrument === 'scissors') {
+    // Tissue being lifted / parted by the jaws.
+    drawOpenWound(1);
+    const spread = (instrument === 'scissors' ? 24 : 17) * (0.3 + p * 0.7);
+    ctx.fillStyle = 'rgba(198, 122, 106, 0.92)';
     ctx.beginPath();
-    ctx.roundRect(-maxLen * 0.42, -38, maxLen * 0.84, 76, 14);
+    ctx.ellipse(-spread, -5, 13, 7, -0.28, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(184, 198, 201, 0.9)';
+    ctx.beginPath();
+    ctx.ellipse(spread, -5, 13, 7, 0.28, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(223, 236, 240, 0.7)';
     ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, 22);
+    ctx.lineTo(0, -20 - p * 8);
     ctx.stroke();
-    ctx.strokeStyle = 'rgba(206, 216, 218, 0.85)';
-    ctx.lineWidth = 1.4;
-    for (let i = -2; i <= 2; i++) {
-      ctx.beginPath();
-      ctx.moveTo(-maxLen * 0.4, i * 14);
-      ctx.lineTo(maxLen * 0.4, i * 14 - 3);
-      ctx.stroke();
-    }
-    ctx.fillStyle = '#5f757a';
-    ctx.font = 'bold 15px Arial, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('STERIL BOG‘LAM', 0, 6);
-    ctx.textAlign = 'left';
+  } else {
+    // Generic open field (for any other instrument order).
+    drawOpenWound(1);
   }
   ctx.restore();
 
-  // Top status bar.
+  // Top status bar with the live patient status.
   ctx.fillStyle = 'rgba(4, 12, 14, 0.62)';
   ctx.fillRect(28, 24, 548, 50);
   ctx.fillStyle = blink ? '#ff5a4f' : '#a5322c';
@@ -340,6 +418,20 @@ function drawOverlay(
   ctx.font = '16px Arial, sans-serif';
   ctx.fillText('LAPAROSKOPIK KAMERA', 72, 90);
 
+  // Patient status pill.
+  ctx.fillStyle = 'rgba(4, 12, 14, 0.72)';
+  ctx.fillRect(430, 30, 140, 38);
+  const pulseAlpha = 0.55 + Math.sin(time * 4) * 0.25;
+  ctx.fillStyle = vitals.statusColor;
+  ctx.globalAlpha = pulseAlpha;
+  ctx.beginPath();
+  ctx.arc(450, 49, 6, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = vitals.statusColor;
+  ctx.font = 'bold 17px Arial, sans-serif';
+  ctx.fillText(vitals.statusLabel.toUpperCase(), 466, 55);
+
   ctx.fillStyle = 'rgba(4, 12, 14, 0.62)';
   ctx.fillRect(w - 276, 24, 248, 50);
   ctx.textAlign = 'right';
@@ -348,30 +440,80 @@ function drawOverlay(
   ctx.fillText('OR-2  ·  4K', w - 48, 56);
   ctx.textAlign = 'left';
 
+  // Moving ECG trace above the vitals strip.
+  const ecgX = 28;
+  const ecgY = h - 150;
+  const ecgW = w - 56;
+  const ecgH = 52;
+  ctx.fillStyle = 'rgba(4, 12, 14, 0.58)';
+  ctx.fillRect(ecgX, ecgY, ecgW, ecgH);
+  ctx.strokeStyle = 'rgba(94, 230, 176, 0.14)';
+  ctx.lineWidth = 1;
+  for (let gx = ecgX; gx < ecgX + ecgW; gx += 34) {
+    ctx.beginPath();
+    ctx.moveTo(gx, ecgY);
+    ctx.lineTo(gx, ecgY + ecgH);
+    ctx.stroke();
+  }
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(ecgX, ecgY, ecgW, ecgH);
+  ctx.clip();
+  const beatsVisible = 7;
+  const beatSpread = ecgW / beatsVisible;
+  const wobble = vitals.rhythm === 'irregular' ? Math.sin(time * 9) * 3 : 0;
+  ctx.strokeStyle = vitals.status === 'critical' ? '#ff8080' : '#5ee6b0';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  for (let px = 0; px <= ecgW; px += 2) {
+    const u = (px / beatSpread + vitals.pulse * 6) % 1;
+    const jitter = vitals.status === 'critical' ? (Math.sin(px * 0.9 + time * 12) * 1.6) : 0;
+    const y = ecgY + ecgH * 0.62 - ecgSample(u) * 0.9 + wobble + jitter;
+    if (px === 0) ctx.moveTo(ecgX + px, y);
+    else ctx.lineTo(ecgX + px, y);
+  }
+  ctx.stroke();
+  ctx.restore();
+
   // Bottom vitals strip.
   ctx.fillStyle = 'rgba(4, 12, 14, 0.66)';
   ctx.fillRect(28, h - 88, w - 56, 58);
+  const trendMark = vitals.trend === 'rising' ? '▲' : vitals.trend === 'falling' ? '▼' : '•';
   ctx.fillStyle = '#5ee6b0';
   ctx.font = 'bold 15px Arial, sans-serif';
   ctx.fillText('YURAK', 50, h - 56);
   ctx.font = 'bold 26px monospace';
-  ctx.fillText('72', 50, h - 36);
+  ctx.fillText(`${vitals.hr}`, 50, h - 36);
   ctx.fillStyle = '#6ecbff';
   ctx.font = 'bold 15px Arial, sans-serif';
   ctx.fillText('SpO₂', 168, h - 56);
   ctx.font = 'bold 26px monospace';
-  ctx.fillText('99%', 168, h - 36);
+  ctx.fillText(`${vitals.spo2}%`, 168, h - 36);
   ctx.fillStyle = '#e7f6f7';
   ctx.font = 'bold 15px Arial, sans-serif';
   ctx.fillText('QON BOSIMI', 286, h - 56);
   ctx.font = 'bold 24px monospace';
-  ctx.fillText('120/78', 286, h - 36);
+  ctx.fillText(`${vitals.bpSys}/${vitals.bpDia}`, 286, h - 36);
+  ctx.fillStyle = '#ffcf8a';
+  ctx.font = 'bold 15px Arial, sans-serif';
+  ctx.fillText('HARORAT', 468, h - 56);
+  ctx.font = 'bold 24px monospace';
+  ctx.fillText(`${vitals.temp.toFixed(1)}°`, 468, h - 36);
+  ctx.fillStyle = '#8fd8de';
+  ctx.font = 'bold 16px Arial, sans-serif';
+  ctx.fillText(trendMark, 640, h - 36);
 
   // Phase / progress on the right.
   ctx.textAlign = 'right';
   ctx.fillStyle = completed ? '#7ef0b5' : '#ffd27d';
   ctx.font = 'bold 17px Arial, sans-serif';
-  ctx.fillText(completed ? 'OPERATSIYA YAKUNLANDI' : `BOSQICH ${Math.min(phaseIndex + 1, SURGICAL_PHASES.length)}/4`, w - 50, h - 56);
+  ctx.fillText(
+    completed
+      ? 'OPERATSIYA YAKUNLANDI'
+      : `BOSQICH ${Math.min(phaseIndex + 1, Math.max(1, phaseCount))}/${Math.max(1, phaseCount)}`,
+    w - 50,
+    h - 56,
+  );
   ctx.fillStyle = '#f4fafa';
   ctx.font = 'bold 21px Arial, sans-serif';
   ctx.fillText(completed ? 'Bemor barqaror' : phaseLabel, w - 50, h - 33);
@@ -442,6 +584,7 @@ function OrganFeed() {
 
   const lastRender = useRef(0);
   const lastOverlay = useRef(0);
+  const lastPulse = useRef(0);
 
   useFrame(({ gl, clock }) => {
     const now = clock.elapsedTime;
@@ -457,19 +600,29 @@ function OrganFeed() {
       center.z,
     );
 
-    if (now - lastOverlay.current > 0.22) {
+    if (now - lastOverlay.current > 0.2) {
       lastOverlay.current = now;
       const procedure = getProcedureSnapshot();
       const phase = SURGICAL_PHASES[
         Math.min(procedure.phaseIndex, SURGICAL_PHASES.length - 1)
       ];
+      const vitals = deriveVitals(procedure, performance.now());
+      // Soft monitor beep on each heartbeat; the settings toggle gates it.
+      if (vitals.pulse < lastPulse.current - 0.05 && !procedure.completed) {
+        playCue('monitor', 0.32);
+      }
+      lastPulse.current = vitals.pulse;
       drawOverlay(
         rig.overlayCanvas,
         procedure.completed ? 'Operatsiya yakunlandi' : phase.label,
         procedure.phaseIndex,
+        SURGICAL_PHASES.length,
+        phase.instrument,
         procedure.progress,
         procedure.completed,
         Math.floor(now * 2) % 2 === 0,
+        vitals,
+        now,
       );
       rig.overlayTexture.needsUpdate = true;
     }

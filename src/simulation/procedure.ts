@@ -35,6 +35,8 @@ export interface ProcedureSnapshot {
   status: 'idle' | 'holding' | 'working' | 'complete';
   completed: boolean;
   used: string[];
+  /** Wrong-tool actions performed during this operation (drives patient vitals). */
+  errors: number;
   assist: ProcedureAssist | null;
   /** Cases already finished on this device (persisted in localStorage). */
   completedCaseIds: string[];
@@ -104,6 +106,7 @@ function initialState(caseId: string): ProcedureSnapshot {
     status: 'idle',
     completed: false,
     used: [],
+    errors: 0,
     assist: null,
     completedCaseIds,
   };
