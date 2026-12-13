@@ -7,7 +7,6 @@ import {
   CheckCircle2,
   Crosshair,
   Hand,
-  HeartPulse,
   Lock,
   RotateCcw,
   Scissors,
@@ -68,36 +67,14 @@ export function SurgicalProcedurePanel() {
         </div>
       </div>
 
-      {/* Case vitals */}
-      <div className="mt-3 grid grid-cols-4 gap-1.5">
-        {clinicalCase.vitals.map((vital) => (
-          <div
-            key={vital.label}
-            className={`rounded-lg border p-1.5 text-center ${
-              vital.state === 'danger'
-                ? 'border-rose-400/30 bg-rose-400/[0.08]'
-                : vital.state === 'warn'
-                  ? 'border-amber-400/25 bg-amber-400/[0.06]'
-                  : 'border-white/[0.07] bg-white/[0.025]'
-            }`}
-          >
-            <p className="flex items-center justify-center gap-1 text-[8px] font-semibold uppercase tracking-wider text-slate-500">
-              <HeartPulse size={8} style={{ color: vital.color }} /> {vital.label}
-            </p>
-            <p className="mt-0.5 font-mono text-[12px] font-bold leading-none" style={{ color: vital.color }}>
-              {vital.value}
-            </p>
-            <p className="mt-0.5 text-[8px] text-slate-600">{vital.unit}</p>
-          </div>
-        ))}
-      </div>
-
-      {/* Live derived physiology: reacts to wrong tools and to stabilising steps. */}
+      {/* Live derived physiology: reacts to wrong tools and to stabilising steps.
+          Single vitals block — the admission numbers are the starting point, so
+          showing them twice only made the panel harder to scan. */}
       <div
         data-patient-status={vitals.status}
         data-patient-hr={vitals.hr}
         data-patient-spo2={vitals.spo2}
-        className="mt-2 rounded-lg border p-2"
+        className="mt-3 rounded-lg border p-2"
         style={{
           borderColor: `${vitals.statusColor}55`,
           backgroundColor: `${vitals.statusColor}12`,
@@ -190,13 +167,6 @@ export function SurgicalProcedurePanel() {
           <p className="mt-1 text-[10px] leading-snug text-slate-400">{currentPhase.detail}</p>
 
           <div className="mt-2 grid gap-1.5">
-            <div className="flex items-start gap-1.5 rounded-lg bg-white/[0.03] px-2 py-1.5">
-              <Scissors size={11} className="mt-0.5 shrink-0 text-sky-300" />
-              <p className="text-[9px] leading-snug text-slate-300">
-                <span className="font-semibold text-slate-200">Kerakli asbob:</span>{' '}
-                {currentPhase.instrumentLabel} — uni chimchilab oling.
-              </p>
-            </div>
             <div className="flex items-start gap-1.5 rounded-lg bg-white/[0.03] px-2 py-1.5">
               <ShieldCheck size={11} className="mt-0.5 shrink-0 text-emerald-300" />
               <p className="text-[9px] leading-snug text-slate-300">
@@ -316,36 +286,26 @@ export function SurgicalProcedurePanel() {
         </div>
       )}
 
-      <div
-        className={`mt-3 rounded-xl border p-2.5 ${
-          procedure.completed
-            ? 'border-emerald-400/35 bg-emerald-400/10'
-            : procedure.status === 'working'
-              ? 'border-emerald-400/30 bg-emerald-400/[0.07]'
-              : 'border-sky-400/25 bg-sky-400/[0.06]'
-        }`}
-      >
-        <p className="flex items-center gap-1.5 text-[9px] font-semibold uppercase tracking-wider text-slate-400">
-          {procedure.completed ? (
-            <ShieldCheck size={11} className="text-emerald-400" />
-          ) : (
-            <Hand size={11} className="text-sky-400" />
-          )}
-          {procedure.completed ? 'Yakunlandi' : 'Hozirgi ko‘rsatma'}
-        </p>
-        <p
-          className={`mt-1 text-[11px] leading-snug ${
-            procedure.completed ? 'text-emerald-100' : 'text-slate-200'
-          }`}
-        >
-          {procedure.message || currentPhase?.instruction}
-        </p>
-        {procedure.heldLabel && !procedure.completed && (
-          <p className="mt-1.5 flex items-center gap-1 text-[10px] text-sky-200">
-            <Scissors size={10} /> Qo‘lda: <strong>{procedure.heldLabel}</strong>
-          </p>
+      {/* Only shown when the engine has something extra to say (wrong tool,
+          tool held). The step instruction above is not repeated. */}
+      {!procedure.completed &&
+        ((procedure.message && procedure.message !== currentPhase?.instruction) || procedure.heldLabel) && (
+          <div className="mt-3 rounded-xl border border-sky-400/25 bg-sky-400/[0.06] p-2.5">
+            {procedure.message && procedure.message !== currentPhase?.instruction && (
+              <>
+                <p className="flex items-center gap-1.5 text-[9px] font-semibold uppercase tracking-wider text-slate-400">
+                  <Hand size={11} className="text-sky-400" /> Hozirgi ko‘rsatma
+                </p>
+                <p className="mt-1 text-[11px] leading-snug text-slate-200">{procedure.message}</p>
+              </>
+            )}
+            {procedure.heldLabel && (
+              <p className="mt-1.5 flex items-center gap-1 text-[10px] text-sky-200">
+                <Scissors size={10} /> Qo‘lda: <strong>{procedure.heldLabel}</strong>
+              </p>
+            )}
+          </div>
         )}
-      </div>
 
       <div className="mt-2.5 flex items-center justify-between text-[9px] text-slate-500">
         <span className="flex items-center gap-1">

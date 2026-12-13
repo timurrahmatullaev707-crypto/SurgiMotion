@@ -24,11 +24,9 @@ function directionLabel(dx: number, dy: number, speed: number): string {
 
 function HandCard({
   side,
-  module,
   snapshot,
 }: {
   side: HandSide;
-  module: WorkspaceModule;
   snapshot: UISnapshot;
 }) {
   const hand = snapshot.hands[side];
@@ -80,12 +78,6 @@ function HandCard({
         </div>
       </div>
 
-      {module === 'coordination' && (
-        <div className="mt-2 rounded-lg border border-emerald-400/20 bg-emerald-400/[0.06] px-2 py-1.5 text-[10px] leading-snug text-emerald-200">
-          Asbobni oldingi stoldan chimchilab oling va maydonda ushlab turing.
-        </div>
-      )}
-
       <div className="mt-2 flex items-center gap-2">
         <span className="text-[10px] uppercase tracking-wider text-slate-500">Ushlash</span>
         <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/10">
@@ -118,8 +110,8 @@ export function StatusPanel({ module, videoRef, frameRef, status, snapshot, mirr
       </div>
 
       <div className="flex flex-col gap-2">
-        <HandCard side="Left" module={module} snapshot={snapshot} />
-        <HandCard side="Right" module={module} snapshot={snapshot} />
+        <HandCard side="Left" snapshot={snapshot} />
+        <HandCard side="Right" snapshot={snapshot} />
       </div>
 
       {snapshot.twoHandDistance > 0 && (
@@ -129,26 +121,32 @@ export function StatusPanel({ module, videoRef, frameRef, status, snapshot, mirr
         </div>
       )}
 
-      <div className="grid grid-cols-2 gap-2">
-        <div className="rounded-xl border border-white/10 bg-white/[0.03] p-2.5">
-          <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-slate-500"><Cpu size={12} /> Aniqlash</div>
-          <p className="mt-0.5 font-mono text-xs font-semibold text-sky-300">{status.backend.toUpperCase()}</p>
-          <p className="font-mono text-[10px] text-slate-500">{status.inferenceMs.toFixed(0)} ms / kadr</p>
-        </div>
-        <div className="rounded-xl border border-white/10 bg-white/[0.03] p-2.5">
-          <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-slate-500"><Gauge size={12} /> Maxfiylik</div>
-          <p className="mt-0.5 flex items-center gap-1 text-xs font-semibold text-emerald-300"><ShieldCheck size={13} /> Lokal</p>
-          <p className="text-[10px] text-slate-500">Video saqlanmaydi</p>
-        </div>
-      </div>
+      {/* Diagnostics are useful while setting up the camera, but during the
+          operation they only take space away from the hands view. */}
+      {module !== 'coordination' && (
+        <>
+          <div className="grid grid-cols-2 gap-2">
+            <div className="rounded-xl border border-white/10 bg-white/[0.03] p-2.5">
+              <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-slate-500"><Cpu size={12} /> Aniqlash</div>
+              <p className="mt-0.5 font-mono text-xs font-semibold text-sky-300">{status.backend.toUpperCase()}</p>
+              <p className="font-mono text-[10px] text-slate-500">{status.inferenceMs.toFixed(0)} ms / kadr</p>
+            </div>
+            <div className="rounded-xl border border-white/10 bg-white/[0.03] p-2.5">
+              <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-slate-500"><Gauge size={12} /> Maxfiylik</div>
+              <p className="mt-0.5 flex items-center gap-1 text-xs font-semibold text-emerald-300"><ShieldCheck size={13} /> Lokal</p>
+              <p className="text-[10px] text-slate-500">Video saqlanmaydi</p>
+            </div>
+          </div>
 
-      <div className="rounded-xl border border-white/10 bg-white/[0.03] p-2.5 text-[10px] leading-relaxed text-slate-400">
-        <span className="font-semibold text-slate-300">Klaviatura zaxirasi:</span>
-        <div className="mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5 font-mono">
-          <span>{SIDE_SHORT.Left}: {KEY_HINTS.Left}</span>
-          <span>{SIDE_SHORT.Right}: {KEY_HINTS.Right}</span>
-        </div>
-      </div>
+          <div className="rounded-xl border border-white/10 bg-white/[0.03] p-2.5 text-[10px] leading-relaxed text-slate-400">
+            <span className="font-semibold text-slate-300">Klaviatura zaxirasi:</span>
+            <div className="mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5 font-mono">
+              <span>{SIDE_SHORT.Left}: {KEY_HINTS.Left}</span>
+              <span>{SIDE_SHORT.Right}: {KEY_HINTS.Right}</span>
+            </div>
+          </div>
+        </>
+      )}
     </div>
   );
 }

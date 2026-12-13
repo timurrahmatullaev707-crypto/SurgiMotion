@@ -7,7 +7,7 @@ export default defineConfig({
     host: '0.0.0.0',
     port: 5173,
     watch: {
-      ignored: ['**/public/models/**', '**/public/wasm/**', '**/scripts/chrome-profile/**', '**/dist/**'],
+      ignored: ['**/public/models/**', '**/public/wasm/**', '**/dist/**'],
     },
   },
   worker: { format: 'es' },

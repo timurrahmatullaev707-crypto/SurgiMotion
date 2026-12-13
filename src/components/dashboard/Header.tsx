@@ -123,20 +123,24 @@ export function Header({
           </div>
         )}
 
-        <div className="hidden items-center rounded-lg border border-white/10 bg-white/[0.04] p-0.5 lg:flex">
-          <Eye size={13} className="mx-1.5 text-slate-400" />
-          {presets.map((p) => (
-            <button
-              key={p.id}
-              onClick={() => onChangePreset(p.id)}
-              className={`rounded-md px-2 py-1 text-[11px] font-medium transition ${
-                cameraPreset === p.id ? 'bg-sky-500/25 text-sky-200' : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              {p.label}
-            </button>
-          ))}
-        </div>
+        {/* In the operation room the camera presets live in the bottom HUD,
+            so the header copy is only needed for the anatomy workspace. */}
+        {module !== 'coordination' && (
+          <div className="hidden items-center rounded-lg border border-white/10 bg-white/[0.04] p-0.5 lg:flex">
+            <Eye size={13} className="mx-1.5 text-slate-400" />
+            {presets.map((p) => (
+              <button
+                key={p.id}
+                onClick={() => onChangePreset(p.id)}
+                className={`rounded-md px-2 py-1 text-[11px] font-medium transition ${
+                  cameraPreset === p.id ? 'bg-sky-500/25 text-sky-200' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+        )}
 
         <button
           onClick={onToggleAssistant}
