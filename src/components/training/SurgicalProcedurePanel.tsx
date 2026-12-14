@@ -6,10 +6,13 @@ import {
   ArrowRight,
   CheckCircle2,
   Crosshair,
+  Droplets,
+  Eye,
   Hand,
   Lock,
   RotateCcw,
   Scissors,
+  Sparkles,
   ShieldCheck,
   Stethoscope,
 } from 'lucide-react';
@@ -37,6 +40,33 @@ export function SurgicalProcedurePanel() {
   const remaining = procedure.completed ? 0 : Math.max(0, phaseCount - procedure.phaseIndex - 1);
   const stepNumber = Math.min(procedure.phaseIndex + 1, phaseCount);
   const vitals = useMemo(() => deriveVitals(procedure), [procedure]);
+  const field = procedure.field;
+  const fieldMetrics = [
+    {
+      label: 'Qon',
+      value: Math.round(field.bleed * 100),
+      color: field.bleed > 0.6 ? '#fb7185' : field.bleed > 0.25 ? '#fbbf24' : '#34d399',
+      icon: Droplets,
+    },
+    {
+      label: 'Ko‘rinish',
+      value: Math.round(field.exposure * 100),
+      color: field.exposure > 0.45 ? '#38bdf8' : '#64748b',
+      icon: Eye,
+    },
+    {
+      label: 'Tozalik',
+      value: Math.round(field.cleanliness * 100),
+      color: field.cleanliness > 0.7 ? '#34d399' : '#fbbf24',
+      icon: Sparkles,
+    },
+    {
+      label: 'Shikast',
+      value: Math.round(field.trauma * 100),
+      color: field.trauma > 0.5 ? '#fb7185' : '#94a3b8',
+      icon: AlertTriangle,
+    },
+  ];
 
   return (
     <div
@@ -47,6 +77,10 @@ export function SurgicalProcedurePanel() {
       data-procedure-phase={procedure.phaseIndex}
       data-procedure-progress={Math.round(procedure.progress)}
       data-procedure-held={procedure.heldLabel ?? ''}
+      data-field-bleed={field.bleed.toFixed(2)}
+      data-field-exposure={field.exposure.toFixed(2)}
+      data-field-cleanliness={field.cleanliness.toFixed(2)}
+      data-field-trauma={field.trauma.toFixed(2)}
       className="pointer-events-auto rounded-2xl border border-white/10 bg-[#07142a]/95 p-4 shadow-glass backdrop-blur-xl"
     >
       <div className="flex items-start gap-3">
@@ -115,6 +149,30 @@ export function SurgicalProcedurePanel() {
         </div>
       </div>
 
+      {/* Operative-field condition: bleeding, exposure, cleanliness and the
+          consequence of rough/wrong handling, all driven by the 3D engine. */}
+      <div className="mt-1.5 grid grid-cols-4 gap-1.5">
+        {fieldMetrics.map((item) => {
+          const Icon = item.icon;
+          return (
+            <div key={item.label} className="rounded-lg border border-white/10 bg-white/5 px-1.5 py-1">
+              <p className="flex items-center gap-1 text-[7px] font-semibold uppercase tracking-wider text-slate-500">
+                <Icon size={8} style={{ color: item.color }} /> {item.label}
+              </p>
+              <div className="mt-1 h-1 overflow-hidden rounded-full bg-white/10">
+                <div
+                  className="h-full rounded-full transition-[width] duration-200"
+                  style={{ width: `${item.value}%`, backgroundColor: item.color }}
+                />
+              </div>
+              <p className="mt-0.5 font-mono text-[9px] font-bold" style={{ color: item.color }}>
+                {item.value}%
+              </p>
+            </div>
+          );
+        })}
+      </div>
+
       <div className="mt-3 flex items-center justify-between text-[10px]">
         <span className="flex items-center gap-1.5 text-slate-300">
           <Crosshair size={12} className="text-sky-400" /> Yo‘l-yo‘riq
@@ -156,7 +214,7 @@ export function SurgicalProcedurePanel() {
             </span>
             <div className="min-w-0">
               <p className="text-[8px] font-bold uppercase tracking-[0.14em] text-cyan-200/90">
-                Shu asbob kerak · stolda belgilangan
+                Shu asbob kerak · faqat shu olinadi
               </p>
               <p className="truncate text-[12px] font-bold text-white">{currentPhase.instrumentLabel}</p>
             </div>

@@ -6,7 +6,12 @@ import { SkeletonUtils } from 'three-stdlib';
 import * as THREE from 'three';
 import { ANATOMY_ORGANS } from '../../data/anatomy';
 import type { SurgicalInstrumentId } from '../../data/surgicalInstruments';
-import { SURGICAL_PHASES, getProcedureSnapshot } from '../../simulation/procedure';
+import {
+  SURGICAL_PHASES,
+  getPhaseFraction,
+  getProcedureSnapshot,
+} from '../../simulation/procedure';
+import type { SurgicalFieldState } from '../../simulation/fieldState';
 import { deriveVitals, type LiveVitals } from '../../simulation/vitals';
 import { getOrganicBumpTexture } from '../../utils/textures';
 import { playCue } from '../../utils/audio';
@@ -200,6 +205,7 @@ function drawOverlay(
   completed: boolean,
   blink: boolean,
   vitals: LiveVitals,
+  field: SurgicalFieldState,
   time: number,
 ) {
   const ctx = canvas.getContext('2d');
@@ -228,7 +234,7 @@ function drawOverlay(
   const p = completed ? 1 : Math.max(0, Math.min(1, progress / 100));
   const maxLen = w * 0.3;
 
-  const drawOpenWound = (spread = 1) => {
+  const drawOpenWound = (spread = field.exposure) => {
     const open = maxLen;
     ctx.strokeStyle = 'rgba(46, 5, 4, 0.92)';
     ctx.lineWidth = 20 + spread * 3;
@@ -313,14 +319,14 @@ function drawOverlay(
     ctx.beginPath();
     ctx.arc(open * 0.5, 0, 3.2, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = 'rgba(90, 14, 10, 0.28)';
+    ctx.fillStyle = `rgba(90, 14, 10, ${0.16 + field.bleed * 0.34})`;
     ctx.beginPath();
-    ctx.ellipse(0, 7, open * 0.48, 6, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 7, open * 0.48 * (0.7 + field.bleed * 0.5), 6, 0, 0, Math.PI * 2);
     ctx.fill();
   } else if (instrument === 'retractor') {
     // Open wound held apart by two small retractors.
-    const open = drawOpenWound(0.4 + p * 0.6);
-    const spread = 0.5 + p * 0.28;
+    const open = drawOpenWound(0.4 + field.exposure * 0.6);
+    const spread = 0.5 + field.exposure * 0.28;
     ctx.strokeStyle = 'rgba(232, 166, 150, 0.85)';
     ctx.lineWidth = 2;
     for (const side of [-1, 1]) {
@@ -334,9 +340,10 @@ function drawOverlay(
       ctx.fill();
     }
   } else if (instrument === 'needle_holder') {
-    // Suture line closing from the middle outwards.
+    // Six separate bites tighten the wound line, with a small knot per stitch.
+    const closure = getPhaseFraction('closure');
     const open = maxLen;
-    const gap = 18 * (1 - p * 0.82);
+    const gap = 18 * (1 - closure * 0.82);
     ctx.strokeStyle = 'rgba(46, 5, 4, 0.9)';
     ctx.lineWidth = gap;
     ctx.beginPath();
@@ -349,8 +356,8 @@ function drawOverlay(
     ctx.moveTo(-open * 0.5, 0);
     ctx.lineTo(open * 0.5, 0);
     ctx.stroke();
-    const stitches = 5;
-    const done = p * stitches;
+    const stitches = 6;
+    const done = closure * stitches;
     for (let i = 0; i < stitches; i++) {
       if (i > done) break;
       const sx = -open * 0.5 + (open * (i + 0.5)) / stitches;
@@ -365,11 +372,17 @@ function drawOverlay(
       ctx.moveTo(sx + 5, -9);
       ctx.quadraticCurveTo(sx, 2, sx - 5, 9);
       ctx.stroke();
+      if (alpha > 0.7) {
+        ctx.fillStyle = `rgba(214, 239, 246, ${alpha})`;
+        ctx.beginPath();
+        ctx.arc(sx + 5, 9, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
   } else if (instrument === 'hemostat') {
     // Bleeding point being controlled by the clamp.
-    drawOpenWound(1);
-    const bleed = Math.max(0.08, 1 - p * 0.95);
+    drawOpenWound(field.exposure);
+    const bleed = Math.max(0.04, field.bleed);
     ctx.fillStyle = `rgba(104, 20, 16, ${0.62 * bleed})`;
     ctx.beginPath();
     ctx.ellipse(0, -1, 12 + bleed * 10, 6 + bleed * 5, 0, 0, Math.PI * 2);
@@ -383,7 +396,7 @@ function drawOverlay(
     ctx.restore();
   } else if (instrument === 'forceps' || instrument === 'scissors') {
     // Tissue being lifted / parted by the jaws.
-    drawOpenWound(1);
+    drawOpenWound(field.exposure);
     const spread = (instrument === 'scissors' ? 24 : 17) * (0.3 + p * 0.7);
     ctx.fillStyle = 'rgba(198, 122, 106, 0.92)';
     ctx.beginPath();
@@ -400,7 +413,13 @@ function drawOverlay(
     ctx.stroke();
   } else {
     // Generic open field (for any other instrument order).
-    drawOpenWound(1);
+    drawOpenWound(field.exposure);
+    if (field.bleed > 0.05 && !completed) {
+      ctx.fillStyle = `rgba(104, 20, 16, ${0.5 * field.bleed})`;
+      ctx.beginPath();
+      ctx.ellipse(0, 5, 12 + field.bleed * 12, 6 + field.bleed * 5, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
   ctx.restore();
 
@@ -502,6 +521,19 @@ function drawOverlay(
   ctx.fillStyle = '#8fd8de';
   ctx.font = 'bold 16px Arial, sans-serif';
   ctx.fillText(trendMark, 640, h - 36);
+
+  // Operative-field condition on the same live strip, so the monitor explains
+  // why the numbers are moving (bleeding, exposure, cleanliness, trauma).
+  ctx.textAlign = 'right';
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = '12px Arial, sans-serif';
+  ctx.fillText(
+    `QON ${Math.round(field.bleed * 100)}% · KO‘RINISH ${Math.round(field.exposure * 100)}% · TOZALIK ${Math.round(
+      field.cleanliness * 100,
+    )}% · SHIKAST ${Math.round(field.trauma * 100)}%`,
+    w - 50,
+    h - 72,
+  );
 
   // Phase / progress on the right.
   ctx.textAlign = 'right';
@@ -622,6 +654,7 @@ function OrganFeed() {
         procedure.completed,
         Math.floor(now * 2) % 2 === 0,
         vitals,
+        procedure.field,
         now,
       );
       rig.overlayTexture.needsUpdate = true;

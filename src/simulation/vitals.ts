@@ -85,6 +85,11 @@ export function deriveVitals(
   const closing = instrument === 'needle_holder' || instrument === 'gauze';
   const controlling = instrument === 'hemostat' && phaseProgress > 0.4;
   const errorLoad = clamp(procedure.errors / 4, 0, 1);
+  // The wound itself now drives physiology: bleeding tachycardia, a drop in
+  // oxygen saturation and rough handling all have visible monitor consequences.
+  const bleedLoad = clamp(procedure.field.bleed, 0, 1);
+  const traumaLoad = clamp(procedure.field.trauma, 0, 1);
+  const cleanBonus = clamp(procedure.field.cleanliness, 0, 1);
 
   let hr: number;
   let spo2: number;
@@ -101,28 +106,43 @@ export function deriveVitals(
     temp = round(baseline.temp * 0.5 + 36.8 * 0.5, 1);
     stability = 100;
   } else {
-    const controlBonus = (controlling ? 7 : 0) + (closing ? 9 : 0);
+    const controlBonus = (controlling ? 7 : 0) + (closing ? 9 : 0) + cleanBonus * 4;
     const stress =
-      errorLoad * 1 +
+      errorLoad +
+      bleedLoad * 0.55 +
+      traumaLoad * 0.42 +
       (opening ? 0.14 : 0) +
       (working ? 0.1 : 0) +
       (instrument === 'hemostat' ? 0.05 : 0);
     const settle =
-      (controlling ? 0.2 : 0) + (closing ? 0.26 : 0) + phaseProgress * 0.05;
+      (controlling ? 0.2 : 0) + (closing ? 0.26 : 0) + phaseProgress * 0.05 +
+      (1 - bleedLoad) * 0.05;
 
     hr = round(
       clamp(
-        baseline.hr + errorLoad * 26 + (opening ? 4 : 0) + (working ? 3 : 0) -
-          settle * 10,
+        baseline.hr + errorLoad * 26 + bleedLoad * 17 + traumaLoad * 9 +
+          (opening ? 4 : 0) + (working ? 3 : 0) - settle * 10,
         52,
         148,
       ),
     );
-    spo2 = round(clamp(baseline.spo2 - errorLoad * 8.5 + settle * 1.2, 86, 100));
-    bpSys = round(clamp(baseline.bpSys + errorLoad * 20 + stress * 2 - settle * 4, 76, 190));
-    bpDia = round(clamp(baseline.bpDia + errorLoad * 12 - settle * 2, 42, 118));
-    temp = round(clamp(baseline.temp + errorLoad * 0.35, 35.6, 40.2), 1);
-    stability = round(clamp(100 - errorLoad * 62 + controlBonus + phaseProgress * 4, 0, 100));
+    spo2 = round(
+      clamp(baseline.spo2 - errorLoad * 8.5 - bleedLoad * 4.5 - traumaLoad * 1.5 + settle * 1.2, 86, 100),
+    );
+    bpSys = round(
+      clamp(baseline.bpSys + errorLoad * 20 + stress * 2 - bleedLoad * 8 - settle * 4, 76, 190),
+    );
+    bpDia = round(
+      clamp(baseline.bpDia + errorLoad * 12 + traumaLoad * 4 - bleedLoad * 3 - settle * 2, 42, 118),
+    );
+    temp = round(clamp(baseline.temp + errorLoad * 0.35 + traumaLoad * 0.12, 35.6, 40.2), 1);
+    stability = round(
+      clamp(
+        100 - errorLoad * 62 - bleedLoad * 22 - traumaLoad * 14 + controlBonus + phaseProgress * 4,
+        0,
+        100,
+      ),
+    );
   }
 
   const status: PatientStatus =
@@ -132,7 +152,11 @@ export function deriveVitals(
   const statusColor =
     status === 'stable' ? '#34d399' : status === 'watch' ? '#fbbf24' : '#fb7185';
   const rhythm: LiveVitals['rhythm'] =
-    errorLoad > 0.78 ? 'irregular' : hr > 104 || errorLoad > 0.5 ? 'tachy' : 'sinus';
+    errorLoad > 0.78 || traumaLoad > 0.82
+      ? 'irregular'
+      : hr > 104 || errorLoad > 0.5 || bleedLoad > 0.55
+        ? 'tachy'
+        : 'sinus';
   const trend: LiveVitals['trend'] = procedure.completed
     ? 'steady'
     : opening

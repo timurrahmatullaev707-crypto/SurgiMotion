@@ -14,6 +14,7 @@ import {
 } from '../../data/surgicalInstruments';
 import {
   SURGICAL_PHASES,
+  getPhaseFraction,
   getProcedureSnapshot,
   resetProcedure,
   subscribeProcedureReset,
@@ -21,6 +22,11 @@ import {
   useProcedureSnapshot,
 } from '../../simulation/procedure';
 import { getClinicalCase } from '../../data/clinicalCases';
+import {
+  getFieldState,
+  setFieldState,
+  type SurgicalFieldState,
+} from '../../simulation/fieldState';
 
 const FIELD = { x: -0.13, z: 0, radius: 0.4 };
 
@@ -176,6 +182,17 @@ function isPresentedAtWound(anchor: { x: number; y: number; z: number }) {
   );
 }
 
+/**
+ * The working end must actually reach the recessed field, but a centimetre of
+ * tolerance around the rim keeps webcam depth error from blocking the lesson.
+ */
+function isAtWoundTarget(point: { x: number; y: number; z: number }) {
+  if (point.y < CAVITY.floorY - 0.045 || point.y > CAVITY.rimY + 0.05) return false;
+  const nx = (point.x - CAVITY.x) / CAVITY_WORK.rx;
+  const nz = (point.z - CAVITY.z) / CAVITY_WORK.rz;
+  return nx * nx + nz * nz <= 1;
+}
+
 function smoothstep(edge0: number, edge1: number, value: number) {
   const t = clamp((value - edge0) / Math.max(1e-5, edge1 - edge0), 0, 1);
   return t * t * (3 - 2 * t);
@@ -248,14 +265,18 @@ function sampleActionMotion(tool: SurgicalInstrumentId, t: number) {
       break;
     }
     case 'needle_holder': {
-      // Follow the curved needle through one full stitch, then set the second.
-      const pass = smoothstep(0.02, 0.62, t);
+      // Six separate bites: enter one lip, curve through the tissue, emerge,
+      // then reposition for the next stitch. The 3D needle and knots follow
+      // the same count, so the holder and the wound stay in sync.
+      const stitch = Math.floor(clamp(t, 0, 0.999) * 6);
+      const pass = (t * 6) % 1;
       const arc = Math.sin(pass * Math.PI);
-      const second = smoothstep(0.68, 1, t);
-      m.px = arc * 0.016 - second * 0.008;
-      m.py = -arc * 0.012 + second * 0.004;
-      m.rx = arc * 0.5;
-      m.rz = Math.sin(pass * Math.PI * 2) * 0.1 + second * 0.08;
+      m.px = -0.018 + stitch * 0.0072 + pass * 0.005;
+      m.py = -arc * 0.013 + (pass > 0.7 ? (pass - 0.7) * 0.012 : 0);
+      m.pz = -0.011 + pass * 0.022;
+      m.rx = arc * 0.55;
+      m.ry = Math.sin(pass * Math.PI * 2) * 0.1;
+      m.rz = Math.sin(pass * Math.PI * 2) * 0.12;
       break;
     }
     case 'gauze': {
@@ -272,28 +293,100 @@ function sampleActionMotion(tool: SurgicalInstrumentId, t: number) {
   return m;
 }
 
-/** 0..1 progress of a specific guided phase. */
-function phaseFraction(
-  procedure: { phaseIndex: number; progress: number; completed: boolean },
-  index: number,
-) {
-  if (procedure.completed || procedure.phaseIndex > index) return 1;
-  if (procedure.phaseIndex < index) return 0;
-  return Math.min(1, Math.max(0, procedure.progress / 100));
+/** 0..1 progress of a named guided step (shared with monitor/UI overlays). */
+function stepFraction(phaseId: string): number {
+  return getPhaseFraction(phaseId);
+}
+
+/** Outcomes applied once a correctly aimed assisted action finishes. */
+function applyPhaseOutcome(phaseId: string | undefined, field: SurgicalFieldState) {
+  switch (phaseId) {
+    case 'incision':
+      field.bleed = Math.max(field.bleed, 0.34);
+      field.trauma = Math.min(1, field.trauma + 0.04);
+      field.cleanliness = Math.min(field.cleanliness, 0.45);
+      break;
+    case 'expose':
+    case 'identify':
+      field.exposure = Math.max(field.exposure, 0.78);
+      field.trauma = Math.min(1, field.trauma + 0.04);
+      break;
+    case 'dissect':
+      field.bleed = Math.max(field.bleed, 0.5);
+      field.exposure = Math.max(field.exposure, 0.86);
+      field.trauma = Math.min(1, field.trauma + 0.08);
+      break;
+    case 'hemostasis':
+      field.bleed = 0.04;
+      break;
+    case 'clean':
+      field.cleanliness = Math.max(field.cleanliness, 0.92);
+      field.bleed *= 0.6;
+      break;
+    case 'closure':
+      field.exposure = Math.max(0.08, field.exposure * 0.25);
+      field.cleanliness = Math.max(field.cleanliness, 0.82);
+      break;
+  }
+  Object.assign(field, setFieldState(field));
+}
+
+/** Case-specific point on the cavity floor where the disease is handled. */
+function getCaseFocus(caseId: string) {
+  const position = getClinicalCase(caseId)?.pathology.position;
+  if (!position) return { x: 0.055, z: -0.03 };
+  return {
+    x: clamp(position[0], -CAVITY.rx * 0.6, CAVITY.rx * 0.6),
+    z: clamp(position[2], -CAVITY.rz * 0.6, CAVITY.rz * 0.6),
+  };
 }
 
 /**
- * Progress of the step that uses a given instrument. Cases may order their
- * steps differently, so the cavity animation follows the instrument rather
- * than a hard-coded phase index.
+ * Live wound condition while a correct step is being performed. The final
+ * values are also applied once the step completes; this per-frame version is
+ * what makes bleeding rise during the cut and fall while the vessel is clamped.
  */
-function instrumentFraction(
-  procedure: { phaseIndex: number; progress: number; completed: boolean },
-  instrument: SurgicalInstrumentId,
-) {
-  const index = SURGICAL_PHASES.findIndex((phase) => phase.instrument === instrument);
-  if (index < 0) return 1;
-  return phaseFraction(procedure, index);
+function updateFieldFromAction(phaseId: string | undefined, fraction: number) {
+  const field = { ...getFieldState() };
+  const t = clamp(fraction, 0, 1);
+  switch (phaseId) {
+    case 'incision':
+      field.bleed = Math.max(field.bleed, 0.34 * smoothstep(0.12, 0.9, t));
+      field.cleanliness = Math.min(field.cleanliness, 1 - 0.55 * t);
+      field.trauma = Math.max(field.trauma, 0.04 * t);
+      break;
+    case 'expose':
+    case 'identify':
+      field.exposure = Math.max(field.exposure, 0.78 * t);
+      field.trauma = Math.max(field.trauma, 0.04 * t);
+      break;
+    case 'dissect':
+      field.bleed = Math.max(field.bleed, 0.5 * smoothstep(0.18, 0.92, t));
+      field.exposure = Math.max(field.exposure, 0.86 * t);
+      field.trauma = Math.max(field.trauma, 0.08 * t);
+      break;
+    case 'hemostasis':
+      field.bleed = lerp(field.bleed, 0.04, t * 0.3);
+      break;
+    case 'clean':
+      field.cleanliness = Math.max(field.cleanliness, 0.45 + 0.5 * t);
+      field.bleed = Math.max(0.02, field.bleed * (1 - t * 0.06));
+      break;
+    case 'closure':
+      field.exposure = Math.min(field.exposure, 0.86 * (1 - t) + 0.08);
+      break;
+  }
+  setFieldState(field);
+}
+
+/** Rough or wrong handling has a visible, persistent cost inside the field. */
+function registerTissueError() {
+  const field = getFieldState();
+  setFieldState({
+    bleed: clamp(field.bleed + 0.12, 0, 1),
+    trauma: clamp(field.trauma + 0.16, 0, 1),
+    cleanliness: clamp(field.cleanliness - 0.2, 0, 1),
+  });
 }
 
 /** Forgiving 3D reach where camera depth error matters less than left/right. */
@@ -369,13 +462,21 @@ function CompletedDressing() {
  * stays educational rather than graphic.
  */
 function AbdominalCavity() {
+  const procedure = useProcedureSnapshot();
+  const caseFocus = getCaseFocus(procedure.caseId);
   const openRef = useRef<THREE.Group>(null);
   const screenRef = useRef<THREE.Group>(null);
+  const layerRefs = useRef<Array<THREE.Mesh | null>>([]);
+  const lipRefs = useRef<Array<THREE.Mesh | null>>([]);
   const liftRef = useRef<THREE.Group>(null);
   const lobeARef = useRef<THREE.Mesh>(null);
   const lobeBRef = useRef<THREE.Mesh>(null);
   const bleedRef = useRef<THREE.Mesh>(null);
+  const clampRef = useRef<THREE.Group>(null);
+  const traumaRef = useRef<THREE.Mesh>(null);
+  const needleRef = useRef<THREE.Group>(null);
   const sutureRefs = useRef<Array<THREE.Mesh | null>>([]);
+  const knotRefs = useRef<Array<THREE.Mesh | null>>([]);
 
   const screenMat = useMemo(
     () =>
@@ -397,7 +498,56 @@ function AbdominalCavity() {
     [],
   );
   const fatMat = useMemo(
-    () => new THREE.MeshStandardMaterial({ color: '#dfbe98', roughness: 0.9 }),
+    () =>
+      new THREE.MeshStandardMaterial({
+        color: '#dfbe98',
+        roughness: 0.9,
+        transparent: true,
+        opacity: 1,
+      }),
+    [],
+  );
+  const fasciaMat = useMemo(
+    () =>
+      new THREE.MeshStandardMaterial({
+        color: '#d9c2a8',
+        roughness: 0.86,
+        transparent: true,
+        opacity: 1,
+      }),
+    [],
+  );
+  const muscleMat = useMemo(
+    () =>
+      new THREE.MeshStandardMaterial({
+        color: '#a9554f',
+        roughness: 0.88,
+        transparent: true,
+        opacity: 1,
+      }),
+    [],
+  );
+  const peritoneumMat = useMemo(
+    () =>
+      new THREE.MeshStandardMaterial({
+        color: '#d49a8e',
+        roughness: 0.72,
+        transparent: true,
+        opacity: 1,
+      }),
+    [],
+  );
+  const lipMat = useMemo(
+    () =>
+      new THREE.MeshPhysicalMaterial({
+        color: '#c78d79',
+        roughness: 0.58,
+        clearcoat: 0.16,
+        sheen: 0.3,
+        sheenColor: new THREE.Color('#ffd8c8'),
+        transparent: true,
+        opacity: 1,
+      }),
     [],
   );
   const wallMat = useMemo(
@@ -443,7 +593,37 @@ function AbdominalCavity() {
     [],
   );
   const vesselMat = useMemo(
-    () => new THREE.MeshStandardMaterial({ color: '#a4453f', roughness: 0.7, emissive: '#2a0908', emissiveIntensity: 0.3 }),
+    () =>
+      new THREE.MeshStandardMaterial({
+        color: '#a4453f',
+        roughness: 0.7,
+        emissive: '#2a0908',
+        emissiveIntensity: 0.3,
+      }),
+    [],
+  );
+  const steelMat = useMemo(
+    () => new THREE.MeshStandardMaterial({ color: '#dbe7ea', metalness: 0.9, roughness: 0.2 }),
+    [],
+  );
+  const traumaMat = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        color: '#4b1b1c',
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      }),
+    [],
+  );
+  const bleedMat = useMemo(
+    () =>
+      new THREE.MeshStandardMaterial({
+        color: '#8f3d39',
+        roughness: 0.6,
+        emissive: '#3b0d0c',
+        emissiveIntensity: 0.35,
+      }),
     [],
   );
   const floorBaseColor = useMemo(() => new THREE.Color('#9a5c54'), []);
@@ -451,67 +631,115 @@ function AbdominalCavity() {
 
   useEffect(
     () => () => {
-      screenMat.dispose();
-      rimMat.dispose();
-      fatMat.dispose();
-      wallMat.dispose();
-      floorMat.dispose();
-      tissueMat.dispose();
-      threadMat.dispose();
-      vesselMat.dispose();
+      for (const material of [
+        screenMat,
+        rimMat,
+        fatMat,
+        fasciaMat,
+        muscleMat,
+        peritoneumMat,
+        lipMat,
+        wallMat,
+        floorMat,
+        tissueMat,
+        threadMat,
+        vesselMat,
+        steelMat,
+        traumaMat,
+        bleedMat,
+      ]) {
+        material.dispose();
+      }
     },
-    [screenMat, rimMat, fatMat, wallMat, floorMat, tissueMat, threadMat, vesselMat],
+    [
+      screenMat,
+      rimMat,
+      fatMat,
+      fasciaMat,
+      muscleMat,
+      peritoneumMat,
+      lipMat,
+      wallMat,
+      floorMat,
+      tissueMat,
+      threadMat,
+      vesselMat,
+      steelMat,
+      traumaMat,
+      bleedMat,
+    ],
   );
 
   useFrame((_, dt) => {
-    const procedure = getProcedureSnapshot();
-    const incise = instrumentFraction(procedure, 'scalpel');
-    const retract = instrumentFraction(procedure, 'retractor');
-    const forceps = instrumentFraction(procedure, 'forceps');
-    const dissect = instrumentFraction(procedure, 'scissors');
-    const hemostasis = instrumentFraction(procedure, 'hemostat');
-    const suture = instrumentFraction(procedure, 'needle_holder');
-    const dress = instrumentFraction(procedure, 'gauze');
+    const current = getProcedureSnapshot();
+    const incise = stepFraction('incision');
+    const expose = stepFraction('expose');
+    const dissect = stepFraction('dissect');
+    const identify = stepFraction('identify');
+    const hemostasis = stepFraction('hemostasis');
+    const closure = stepFraction('closure');
+    const field = getFieldState();
     const k = 1 - Math.exp(-dt / 0.1);
 
-    // Widen the opening as the retractor works, then bring the wound edges
-    // back together while the needle holder places the sutures. The cavity
-    // walls, floor and rim scale together, so the whole recess grows/shrinks
-    // instead of stretching.
+    // Skin -> fat -> fascia -> muscle -> peritoneum. Each plane opens on its own
+    // step; the whole recess widens only while the retractor is working and
+    // comes back together as the stitches tighten.
+    const opening = smoothstep(0.12, 0.86, incise) * (0.46 + 0.54 * expose);
+    const spread = (1 + expose * 0.26) * (1 - closure * 0.86);
     if (openRef.current) {
-      const closure = suture;
-      openRef.current.scale.x = lerp(openRef.current.scale.x, 1 + retract * 0.12, k);
-      openRef.current.scale.z = lerp(
-        openRef.current.scale.z,
-        (1 + retract * 0.26) * (1 - closure * 0.86),
-        k,
-      );
+      openRef.current.scale.x = lerp(openRef.current.scale.x, 1 + expose * 0.12, k);
+      openRef.current.scale.z = lerp(openRef.current.scale.z, spread, k);
     }
 
-    // Closed skin island -> thin slit -> fully open wound.
     if (screenRef.current) {
-      const targetZ = CAVITY.rz * Math.max(0.018, 1 - incise * 0.985);
-      screenRef.current.scale.y = lerp(screenRef.current.scale.y, targetZ, k);
-      screenRef.current.position.y = lerp(
-        screenRef.current.position.y,
-        CAVITY.rimY + 0.004,
+      screenRef.current.scale.y = lerp(
+        screenRef.current.scale.y,
+        CAVITY.rz * Math.max(0.018, 1 - opening * 0.985),
         k,
       );
-      screenRef.current.visible = incise < 0.998;
+      screenRef.current.position.y = lerp(screenRef.current.position.y, CAVITY.rimY + 0.004, k);
+      screenRef.current.visible = opening < 0.998;
     }
-    if (screenMat) {
-      screenMat.opacity = lerp(screenMat.opacity, 1 - incise * 0.96, k);
+    screenMat.opacity = lerp(screenMat.opacity, 1 - opening * 0.96, k);
+
+    const cuts = [
+      smoothstep(0.22, 0.68, incise),
+      Math.max(smoothstep(0.48, 0.92, incise), dissect * 0.5),
+      Math.max(smoothstep(0.7, 1, incise), expose * 0.85),
+      Math.max(smoothstep(0.25, 1, dissect), expose * 0.3),
+    ];
+    const layerMats = [fatMat, fasciaMat, muscleMat, peritoneumMat];
+    for (let i = 0; i < layerRefs.current.length; i++) {
+      const layer = layerRefs.current[i];
+      if (!layer) continue;
+      const cut = cuts[i] ?? 0;
+      const s = Math.max(0.035, 1 - cut * (0.88 + i * 0.03));
+      layer.scale.x = CAVITY.rx * (1 - i * 0.045) * s;
+      layer.scale.y = CAVITY.rz * (1 - i * 0.05) * s;
+      layerMats[i].opacity = lerp(layerMats[i].opacity, 0.45 + cut * 0.5, k);
     }
 
-    // Forceps lift a fold of tissue; scissors part the two tissue edges.
+    // The two wound lips ride outward with the retractor and meet again as the
+    // final stitch tightens.
+    for (let i = 0; i < lipRefs.current.length; i++) {
+      const lip = lipRefs.current[i];
+      if (!lip) continue;
+      const side = i === 0 ? -1 : 1;
+      lip.position.z = CAVITY.z + side * CAVITY.rz * (0.52 + opening * 0.38) * spread;
+      lip.position.y = CAVITY.rimY + 0.002 - closure * 0.002;
+      lip.scale.z = CAVITY.rz * (0.16 + opening * 0.06) * Math.max(0.25, spread);
+      lipMat.opacity = lerp(lipMat.opacity, 0.55 + opening * 0.45, k);
+    }
+
     if (liftRef.current) {
+      const lift = Math.max(identify, dissect * 0.7);
       liftRef.current.position.y = lerp(
         liftRef.current.position.y,
-        CAVITY.floorY + 0.006 + forceps * 0.016,
+        CAVITY.floorY + 0.006 + identify * 0.014 + lift * 0.006,
         k,
       );
-      liftRef.current.scale.x = lerp(liftRef.current.scale.x, 1 + forceps * 0.16, k);
-      liftRef.current.scale.z = lerp(liftRef.current.scale.z, 1 + forceps * 0.1, k);
+      liftRef.current.scale.x = lerp(liftRef.current.scale.x, 1 + lift * 0.16, k);
+      liftRef.current.scale.z = lerp(liftRef.current.scale.z, 1 + lift * 0.1, k);
     }
     if (lobeARef.current) {
       lobeARef.current.position.z = lerp(
@@ -528,44 +756,125 @@ function AbdominalCavity() {
       );
     }
 
-    // Hemostat controls the small bleeding point.
+    // Bleeding follows the shared field state, so a wrong instrument can make
+    // it worse and the clamp/gauze genuinely improve it.
+    const bleed = field.bleed * (current.completed ? 0 : 1) * clamp(1 - closure * 1.25, 0, 1);
     if (bleedRef.current) {
-      const target = Math.max(0.02, 1 - hemostasis * 0.94);
-      bleedRef.current.scale.setScalar(lerp(bleedRef.current.scale.x, target, k));
+      bleedRef.current.scale.setScalar(Math.max(0.02, bleed));
+      bleedRef.current.visible = bleed > 0.03;
+    }
+    if (clampRef.current) {
+      const showing = hemostasis > 0.02 && hemostasis < 0.995 && !current.completed;
+      clampRef.current.visible = showing;
+      clampRef.current.scale.x = lerp(clampRef.current.scale.x, 1 - hemostasis * 0.35, k);
+    }
+    if (traumaRef.current) {
+      traumaRef.current.visible = field.trauma > 0.03;
+      traumaRef.current.position.x = lerp(
+        traumaRef.current.position.x,
+        caseFocus.x * 0.35,
+        k,
+      );
+      traumaRef.current.position.z = lerp(
+        traumaRef.current.position.z,
+        caseFocus.z * 0.35,
+        k,
+      );
+      traumaMat.opacity = lerp(traumaMat.opacity, field.trauma * 0.32, k);
+      traumaRef.current.scale.set(
+        Math.max(0.01, CAVITY.rx * 0.5 * (0.4 + field.trauma)),
+        Math.max(0.01, CAVITY.rz * 0.4 * (0.4 + field.trauma)),
+        1,
+      );
     }
 
-    // Sutures appear one by one as the needle holder closes the wound.
+    // A curved needle travels through one bite at a time while the holder
+    // closes. Each stitch then tightens and gets a small knot.
+    if (needleRef.current) {
+      const active = closure > 0.015 && closure < 0.995 && !current.completed;
+      needleRef.current.visible = active;
+      if (active) {
+        const pass = (closure * 6) % 1;
+        needleRef.current.position.set(
+          -CAVITY.rx * 0.72 + closure * CAVITY.rx * 1.44,
+          CAVITY.rimY + 0.009 + Math.sin(pass * Math.PI) * 0.012,
+          -CAVITY.rz * 0.42 + pass * CAVITY.rz * 0.84,
+        );
+        needleRef.current.rotation.z = Math.sin(pass * Math.PI) * 0.7 - 0.2;
+      }
+    }
+
     for (let i = 0; i < sutureRefs.current.length; i++) {
       const stitch = sutureRefs.current[i];
+      const knot = knotRefs.current[i];
       if (!stitch) continue;
-      const appear = Math.max(0, Math.min(1, suture * sutureRefs.current.length - i));
+      const appear = clamp(closure * sutureRefs.current.length - i, 0, 1);
       stitch.visible = appear > 0.02;
       stitch.scale.z = lerp(stitch.scale.z, Math.max(0.02, appear), k);
+      if (knot) {
+        knot.visible = appear > 0.72;
+        knot.scale.setScalar(Math.max(0.02, appear));
+      }
     }
 
-    // Final gauze pass cleans the field: the tissue bed lightens a little and
-    // loses its raw sheen, showing that the wound has been wiped and covered.
-    floorMat.color.copy(floorBaseColor).lerp(floorCleanColor, dress * 0.65);
-    floorMat.emissiveIntensity = lerp(0.3, 0.12, dress);
+    // Final wipe visibly cleans the tissue bed and removes the raw sheen.
+    floorMat.color.copy(floorBaseColor).lerp(floorCleanColor, field.cleanliness * 0.65);
+    floorMat.emissiveIntensity = lerp(0.3, 0.1, field.cleanliness);
   });
 
   const stitches = 6;
+  const vesselX = clamp(caseFocus.x + 0.035, -CAVITY.rx * 0.75, CAVITY.rx * 0.75);
+  const vesselZ = clamp(caseFocus.z - 0.025, -CAVITY.rz * 0.75, CAVITY.rz * 0.75);
+  const bleedX = clamp(vesselX + 0.017, -CAVITY.rx * 0.8, CAVITY.rx * 0.8);
+  const bleedZ = clamp(vesselZ - 0.014, -CAVITY.rz * 0.8, CAVITY.rz * 0.8);
 
   return (
     <group>
       <group ref={openRef} position={[CAVITY.x, 0, CAVITY.z]}>
-        {/* Dark recessed walls. The open cylinder is scaled into an ellipse. */}
-        <mesh
-          position={[0, (CAVITY.rimY + CAVITY.floorY) / 2, 0]}
-          scale={[CAVITY.rx * 0.93, 1, CAVITY.rz * 0.9]}
-        >
-          <cylinderGeometry
-            args={[1, 0.64, CAVITY.rimY - CAVITY.floorY, 52, 1, true]}
-          />
+        {/* Dark recessed wall, scaled into the elliptical wound. */}
+        <mesh position={[0, (CAVITY.rimY + CAVITY.floorY) / 2, 0]} scale={[CAVITY.rx * 0.93, 1, CAVITY.rz * 0.9]}>
+          <cylinderGeometry args={[1, 0.64, CAVITY.rimY - CAVITY.floorY, 52, 1, true]} />
           <primitive object={wallMat} attach="material" />
         </mesh>
 
-        {/* Mucosal rim and the thin pale subcutaneous fat ring. */}
+        {/* Four anatomical planes, each cut on its own guided step. */}
+        {[
+          { key: 'fat', y: CAVITY.rimY - 0.001, rx: CAVITY.rx, material: fatMat },
+          { key: 'fascia', y: CAVITY.rimY - 0.004, rx: CAVITY.rx * 0.96, material: fasciaMat },
+          { key: 'muscle', y: CAVITY.rimY - 0.008, rx: CAVITY.rx * 0.92, material: muscleMat },
+          { key: 'peritoneum', y: CAVITY.rimY - 0.012, rx: CAVITY.rx * 0.88, material: peritoneumMat },
+        ].map((layer, index) => (
+          <mesh
+            key={layer.key}
+            ref={(node) => {
+              layerRefs.current[index] = node;
+            }}
+            position={[0, layer.y, 0]}
+            rotation={[-Math.PI / 2, 0, 0]}
+            scale={[layer.rx, CAVITY.rz * (1 - index * 0.05), layer.rx * 0.62]}
+          >
+            <torusGeometry args={[1, 0.06 - index * 0.008, 8, 52]} />
+            <primitive object={layer.material} attach="material" />
+          </mesh>
+        ))}
+
+        {/* Skin/fat wound lips that separate under the retractor. */}
+        {[-1, 1].map((side, index) => (
+          <mesh
+            key={`lip-${side}`}
+            ref={(node) => {
+              lipRefs.current[index] = node;
+            }}
+            position={[0, CAVITY.rimY + 0.002, side * CAVITY.rz * 0.6]}
+            scale={[CAVITY.rx * 0.95, 0.008, CAVITY.rz * 0.17]}
+            castShadow
+          >
+            <sphereGeometry args={[1, 20, 10]} />
+            <primitive object={lipMat} attach="material" />
+          </mesh>
+        ))}
+
+        {/* Mucosal rim and pale subcutaneous ring. */}
         <mesh
           position={[0, CAVITY.rimY, 0]}
           rotation={[-Math.PI / 2, 0, 0]}
@@ -584,37 +893,34 @@ function AbdominalCavity() {
         </mesh>
 
         {/* Tissue bed. Kept above the body surface so it never clips away. */}
-        <mesh
-          position={[0, CAVITY.floorY, 0]}
-          rotation={[-Math.PI / 2, 0, 0]}
-          scale={[CAVITY.rx * 0.82, CAVITY.rz * 0.72, 1]}
-        >
+        <mesh position={[0, CAVITY.floorY, 0]} rotation={[-Math.PI / 2, 0, 0]} scale={[CAVITY.rx * 0.82, CAVITY.rz * 0.72, 1]}>
           <circleGeometry args={[1, 44]} />
           <primitive object={floorMat} attach="material" />
         </mesh>
 
-        {/* Two soft tissue lobes that part during blunt dissection. */}
+        {/* Contusion left by rough handling / wrong instruments. */}
         <mesh
-          ref={lobeARef}
-          position={[-0.012, CAVITY.floorY + 0.006, CAVITY.z - 0.016]}
-          scale={[0.062, 0.016, 0.026]}
-          castShadow
+          ref={traumaRef}
+          position={[caseFocus.x * 0.35, CAVITY.floorY + 0.002, caseFocus.z * 0.35]}
+          rotation={[-Math.PI / 2, 0, 0]}
+          visible={false}
         >
+          <circleGeometry args={[1, 26]} />
+          <primitive object={traumaMat} attach="material" />
+        </mesh>
+
+        {/* Two soft tissue lobes that part during blunt dissection. */}
+        <mesh ref={lobeARef} position={[-0.012, CAVITY.floorY + 0.006, CAVITY.z - 0.016]} scale={[0.062, 0.016, 0.026]} castShadow>
           <sphereGeometry args={[1, 20, 14]} />
           <primitive object={tissueMat} attach="material" />
         </mesh>
-        <mesh
-          ref={lobeBRef}
-          position={[-0.012, CAVITY.floorY + 0.006, CAVITY.z + 0.016]}
-          scale={[0.062, 0.016, 0.026]}
-          castShadow
-        >
+        <mesh ref={lobeBRef} position={[-0.012, CAVITY.floorY + 0.006, CAVITY.z + 0.016]} scale={[0.062, 0.016, 0.026]} castShadow>
           <sphereGeometry args={[1, 20, 14]} />
           <primitive object={tissueMat} attach="material" />
         </mesh>
 
         {/* Fold of tissue that the forceps can lift. */}
-        <group ref={liftRef} position={[0.018, CAVITY.floorY + 0.006, CAVITY.z - 0.048]}>
+        <group ref={liftRef} position={[caseFocus.x * 0.3, CAVITY.floorY + 0.006, caseFocus.z * 0.3 - 0.048]}>
           <mesh scale={[0.036, 0.012, 0.022]} castShadow>
             <sphereGeometry args={[1, 18, 12]} />
             <primitive object={tissueMat} attach="material" />
@@ -625,44 +931,66 @@ function AbdominalCavity() {
           </mesh>
         </group>
 
-        {/* A small vessel and its discreet bleeding point. */}
-        <mesh
-          position={[0.055, CAVITY.floorY + 0.006, CAVITY.z - 0.03]}
-          rotation={[Math.PI / 2, 0, 0.35]}
-        >
+        {/* Vessel, bleeding point and the clamp that closes it. */}
+        <mesh position={[vesselX, CAVITY.floorY + 0.006, vesselZ]} rotation={[Math.PI / 2, 0, 0.35]}>
           <cylinderGeometry args={[0.0045, 0.0045, 0.095, 8]} />
           <primitive object={vesselMat} attach="material" />
         </mesh>
-        <mesh ref={bleedRef} position={[0.072, CAVITY.floorY + 0.009, CAVITY.z - 0.044]}>
+        <mesh ref={bleedRef} position={[bleedX, CAVITY.floorY + 0.009, bleedZ]} visible={false}>
           <sphereGeometry args={[0.008, 12, 10]} />
-          <meshStandardMaterial color="#8f3d39" roughness={0.6} emissive="#3b0d0c" emissiveIntensity={0.35} />
+          <primitive object={bleedMat} attach="material" />
         </mesh>
+        <group ref={clampRef} position={[vesselX, CAVITY.floorY + 0.014, vesselZ]} visible={false}>
+          <mesh position={[0.004, 0, 0]} rotation={[0, 0, 0.3]} material={steelMat}>
+            <boxGeometry args={[0.004, 0.03, 0.005]} />
+          </mesh>
+          <mesh position={[-0.004, 0, 0]} rotation={[0, 0, -0.3]} material={steelMat}>
+            <boxGeometry args={[0.004, 0.03, 0.005]} />
+          </mesh>
+        </group>
+
+        {/* Curved needle with a short thread tail during closure. */}
+        <group ref={needleRef} visible={false}>
+          <mesh rotation={[Math.PI / 2, 0.2, 0]}>
+            <torusGeometry args={[0.014, 0.0018, 6, 18, Math.PI * 1.3]} />
+            <primitive object={steelMat} attach="material" />
+          </mesh>
+          <mesh position={[0.013, 0, 0]}>
+            <sphereGeometry args={[0.0022, 8, 6]} />
+            <primitive object={threadMat} attach="material" />
+          </mesh>
+        </group>
 
         {/* Gentle interior light so the recess reads as an opening, not a hole. */}
-        <pointLight
-          position={[0.01, CAVITY.rimY + 0.075, 0.03]}
-          intensity={1.5}
-          distance={0.62}
-          decay={2}
-          color="#ffd7c2"
-        />
+        <pointLight position={[0.01, CAVITY.rimY + 0.075, 0.03]} intensity={1.5} distance={0.62} decay={2} color="#ffd7c2" />
       </group>
 
-      {/* Sutures bridge the wound during the closure phase. */}
+      {/* Stitches bridge the wound during closure, each with a tiny knot. */}
       {Array.from({ length: stitches }).map((_, index) => {
         const x = CAVITY.x - CAVITY.rx * 0.72 + (index / (stitches - 1)) * CAVITY.rx * 1.44;
         return (
-          <mesh
-            key={`stitch-${index}`}
-            ref={(node) => {
-              sutureRefs.current[index] = node;
-            }}
-            position={[x, CAVITY.rimY + 0.0015, CAVITY.z]}
-            visible={false}
-          >
-            <boxGeometry args={[0.0045, 0.0025, CAVITY.rz * 1.42]} />
-            <primitive object={threadMat} attach="material" />
-          </mesh>
+          <group key={`stitch-${index}`}>
+            <mesh
+              ref={(node) => {
+                sutureRefs.current[index] = node;
+              }}
+              position={[x, CAVITY.rimY + 0.0015, CAVITY.z]}
+              visible={false}
+            >
+              <boxGeometry args={[0.0045, 0.0025, CAVITY.rz * 1.42]} />
+              <primitive object={threadMat} attach="material" />
+            </mesh>
+            <mesh
+              ref={(node) => {
+                knotRefs.current[index] = node;
+              }}
+              position={[x, CAVITY.rimY + 0.0035, CAVITY.z + CAVITY.rz * 0.55]}
+              visible={false}
+            >
+              <sphereGeometry args={[0.003, 8, 6]} />
+              <primitive object={threadMat} attach="material" />
+            </mesh>
+          </group>
         );
       })}
 
@@ -686,12 +1014,6 @@ function AbdominalCavity() {
   );
 }
 
-/**
- * Small disease-specific object at the bottom of the open cavity. It is
- * deliberately low-detail but makes each clinical case visually distinct:
- * an inflamed appendix, a distended gallbladder, a bowel loop, a perforation
- * or a hernia sac.
- */
 function CasePathology() {
   const procedure = useProcedureSnapshot();
   const pathology = getClinicalCase(procedure.caseId)?.pathology;
@@ -699,8 +1021,21 @@ function CasePathology() {
 
   useFrame(({ clock }) => {
     if (!groupRef.current || !pathology) return;
+    // Dissection exposes the pathology, clamping and closure settle it, so the
+    // disease object visibly changes as its own operation is completed.
+    const treated = clamp(
+      Math.max(
+        stepFraction('dissect') * 0.35,
+        stepFraction('hemostasis') * 0.7,
+        stepFraction('closure') * 0.9,
+      ),
+      0,
+      1,
+    );
     groupRef.current.position.y =
       pathology.position[1] + Math.sin(clock.elapsedTime * 1.35) * 0.0011;
+    groupRef.current.scale.setScalar(1 - treated * 0.32);
+    groupRef.current.rotation.y = Math.sin(clock.elapsedTime * 0.55) * 0.12;
   });
 
   if (!pathology) return null;
@@ -771,6 +1106,8 @@ function CasePathology() {
  * Kept deliberately discreet and low-detail for an educational simulator.
  */
 function WoundEffects() {
+  const procedure = useProcedureSnapshot();
+  const caseFocus = getCaseFocus(procedure.caseId);
   const trailRef = useRef<THREE.Group>(null);
   const poolRef = useRef<THREE.Mesh>(null);
   const wipeRef = useRef<THREE.Group>(null);
@@ -869,25 +1206,28 @@ function WoundEffects() {
       Array.from({ length: 9 }, (_, index) => {
         const t = index / 8 - 0.5;
         return {
-          x: CAVITY.x + t * CAVITY.rx * 1.15,
-          z: CAVITY.z + ((index % 3) - 1) * CAVITY.rz * 0.16,
+          x: CAVITY.x + caseFocus.x * 0.45 + t * CAVITY.rx * 0.95,
+          z: CAVITY.z + caseFocus.z * 0.45 + ((index % 3) - 1) * CAVITY.rz * 0.16,
           y: CAVITY.floorY + 0.011,
           size: 0.0042 + (index % 4) * 0.0007,
         };
       }),
-    [],
+    [caseFocus.x, caseFocus.z],
   );
 
   useFrame(({ clock }) => {
     const procedure = getProcedureSnapshot();
     const time = clock.elapsedTime;
-    const incise = instrumentFraction(procedure, 'scalpel');
-    const hemostasis = instrumentFraction(procedure, 'hemostat');
-    const closure = instrumentFraction(procedure, 'needle_holder');
+    const field = getFieldState();
+    const incise = stepFraction('incision');
+    const clean = stepFraction('clean');
+    const closure = stepFraction('closure');
     const phase = SURGICAL_PHASES[
       Math.min(procedure.phaseIndex, SURGICAL_PHASES.length - 1)
     ];
-    const gauzePhase = !procedure.completed && phase?.instrument === 'gauze';
+    const gauzePhase =
+      (!procedure.completed && phase?.instrument === 'gauze') ||
+      (clean > 0.02 && clean < 0.995 && !procedure.completed);
 
     // Growing incision line on the closed skin island. It fades away as the
     // wound opens and the recessed cavity takes over.
@@ -913,11 +1253,11 @@ function WoundEffects() {
       glint.scale.setScalar(0.0009 + Math.sin(time * 6 + i) * 0.00025 + incise * 0.0006);
     }
 
-    // Bleeding appears once the skin is open and is controlled by the clamp,
-    // then stops completely during closure.
+    // Bleeding is the shared wound state: a cut or rough handling raises it,
+    // the clamp and final wipe lower it, and closure stops it completely.
     const bleed =
-      clamp((incise - 0.16) * 2.4, 0, 1) *
-      clamp(1 - hemostasis * 1.12, 0, 1) *
+      field.bleed *
+      smoothstep(0.05, 0.4, incise) *
       clamp(1 - closure * 1.25, 0, 1) *
       (procedure.completed ? 0 : 1);
     for (let i = 0; i < dropRefs.current.length; i++) {
@@ -932,25 +1272,36 @@ function WoundEffects() {
     if (poolRef.current) {
       const pool = bleed * (0.85 + Math.sin(time * 0.8) * 0.15);
       poolRef.current.visible = pool > 0.02;
+      poolRef.current.position.x = lerp(
+        poolRef.current.position.x,
+        CAVITY.x + caseFocus.x * 0.45,
+        0.08,
+      );
+      poolRef.current.position.z = lerp(
+        poolRef.current.position.z,
+        CAVITY.z + caseFocus.z * 0.45,
+        0.08,
+      );
       poolRef.current.scale.set(
         Math.max(0.001, CAVITY.rx * 0.44 * pool),
         Math.max(0.001, CAVITY.rz * 0.34 * pool),
         1,
       );
-      poolMat.opacity = clamp(0.34 * pool, 0, 0.34);
+      poolMat.opacity = clamp(0.34 * pool * (1 - field.cleanliness * 0.25), 0, 0.34);
     }
 
     // Final gauze pass: a soft clean sweep travels across the tissue bed.
     if (wipeRef.current) {
       wipeRef.current.visible = gauzePhase;
       if (gauzePhase) {
-        const sweep = (time * 0.55) % 1;
+        const sweep = clean > 0.02 ? (clean * 2) % 1 : (time * 0.55) % 1;
         wipeRef.current.position.set(
           CAVITY.x - CAVITY.rx * 0.6 + sweep * CAVITY.rx * 1.2,
           CAVITY.floorY + 0.013,
-          CAVITY.z + Math.sin(sweep * Math.PI * 2) * 0.006,
+          CAVITY.z + caseFocus.z * 0.45 + Math.sin(sweep * Math.PI * 2) * 0.006,
         );
-        wipeMat.opacity = 0.08 + Math.sin(sweep * Math.PI) * 0.12;
+        wipeMat.opacity =
+          (0.08 + Math.sin(sweep * Math.PI) * 0.12) * (1.1 - field.cleanliness * 0.45);
       }
     }
   });
@@ -1682,6 +2033,7 @@ export function SurgicalInstruments({ worldRef }: { worldRef: MutableRefObject<W
   const progressRef = useRef(0);
   const usedRef = useRef<string[]>([]);
   const lastUiRef = useRef(0);
+  const wrongToolHintAtRef = useRef(0);
   const fieldRingRef = useRef<THREE.MeshBasicMaterial>(null);
   const fieldRingMeshRef = useRef<THREE.Mesh>(null);
   const armRingMatRef = useRef<THREE.MeshBasicMaterial>(null);
@@ -1802,6 +2154,7 @@ export function SurgicalInstruments({ worldRef }: { worldRef: MutableRefObject<W
       progressRef.current = 0;
       usedRef.current = [];
       lastUiRef.current = 0;
+      wrongToolHintAtRef.current = 0;
       hoverRef.current = SURGICAL_INSTRUMENTS.map(() => 0);
       worldRef.current.heldInstrument = { Left: null, Right: null };
       worldRef.current.actionFocus = null;
@@ -1881,6 +2234,7 @@ export function SurgicalInstruments({ worldRef }: { worldRef: MutableRefObject<W
         phase: phaseRef.current,
         progress: progressRef.current,
         completed: getProcedureSnapshot().completed,
+        woundField: { ...getFieldState() },
         procedureHeldId: getProcedureSnapshot().heldId,
         phaseInstrument:
           SURGICAL_PHASES[
@@ -1928,10 +2282,16 @@ export function SurgicalInstruments({ worldRef }: { worldRef: MutableRefObject<W
     const world = worldRef.current;
     const now = performance.now();
 
-    // Pinch edges: grab the nearest free instrument from the front table.
-    // We test both the tracked palm and the resolved thumb/index pinch point,
-    // so a pupil can close the pinch slightly above a handle and still pick it
-    // up naturally.
+    // Pinch edges: grab only the instrument highlighted for the active step.
+    // Neighbouring tools stay on the tray, but an imprecise pinch can no longer
+    // pick them up instead of the required one.
+    const pinchPhase = SURGICAL_PHASES[Math.min(phaseRef.current, SURGICAL_PHASES.length - 1)];
+    const operationDone =
+      phaseRef.current >= SURGICAL_PHASES.length || getProcedureSnapshot().completed;
+    const pickRequiredIndex =
+      !operationDone && pinchPhase
+        ? SURGICAL_INSTRUMENTS.findIndex((item) => item.id === pinchPhase.instrument)
+        : -1;
     for (const side of ['Left', 'Right'] as HandSide[]) {
       const hand = world.hands[side];
       const down = hand.pinchClosed && hand.present;
@@ -1941,6 +2301,8 @@ export function SurgicalInstruments({ worldRef }: { worldRef: MutableRefObject<W
       if (down && heldRef.current[side] == null) {
         let best = -1;
         let bestDistance = GRAB_RADIUS;
+        let nearestOther = -1;
+        let nearestOtherDistance = GRAB_RADIUS;
         for (let i = 0; i < SURGICAL_INSTRUMENTS.length; i++) {
           const spec = SURGICAL_INSTRUMENTS[i];
           if (heldRef.current.Left === i || heldRef.current.Right === i) continue;
@@ -1948,6 +2310,13 @@ export function SurgicalInstruments({ worldRef }: { worldRef: MutableRefObject<W
           const palmDistance = instrumentReach(hand.position, home);
           const pinchDistance = instrumentReach(hand.pinchPoint, home);
           const d = Math.min(palmDistance, pinchDistance);
+          if (pickRequiredIndex >= 0 && i !== pickRequiredIndex) {
+            if (d < nearestOtherDistance) {
+              nearestOtherDistance = d;
+              nearestOther = i;
+            }
+            continue;
+          }
           if (d < bestDistance) {
             bestDistance = d;
             best = i;
@@ -1957,11 +2326,10 @@ export function SurgicalInstruments({ worldRef }: { worldRef: MutableRefObject<W
           heldRef.current[side] = best;
           assistArmRef.current[side] = 0;
           assistExitRef.current[side] = false;
+          wrongToolHintAtRef.current = 0;
           const spec = SURGICAL_INSTRUMENTS[best];
           world.heldInstrument[side] = spec.id;
           playCue('pickup');
-          const phase = SURGICAL_PHASES[Math.min(phaseRef.current, SURGICAL_PHASES.length - 1)];
-          const operationDone = getProcedureSnapshot().completed;
           updateProcedure({
             heldId: spec.id,
             heldLabel: spec.label,
@@ -1969,10 +2337,16 @@ export function SurgicalInstruments({ worldRef }: { worldRef: MutableRefObject<W
             errors: errorsRef.current,
             message: operationDone
               ? `${spec.label} olindi. Operatsiya yakunlandi — qorin ichida mashq qilishingiz mumkin.`
-              : spec.id === phase.instrument
-                ? `${spec.label} olindi. Uchini 4 burchakli maydon oldiga yaqinlashtiring — ramka yashil bo‘lgach asbob qotib, ishni o‘zi bajaradi.`
-                : `${spec.label} olindi. Bu bosqich uchun ${phase.instrumentLabel} kerak — baribir qorin ichida mashq qilish mumkin.`,
+              : `${spec.label} olindi. Uchini 4 burchakli maydon oldiga yaqinlashtiring — ramka yashil bo‘lgach asbob qotib, ishni o‘zi bajaradi.`,
           });
+        } else if (
+          pickRequiredIndex >= 0 &&
+          nearestOther >= 0 &&
+          now - wrongToolHintAtRef.current > 1400
+        ) {
+          // Show a short hint on the panel instead of silently ignoring the
+          // pinch; the throttled UI sync below keeps it visible briefly.
+          wrongToolHintAtRef.current = now;
         }
       } else if (!down && wasDown) {
           const idx = heldRef.current[side];
@@ -2088,6 +2462,7 @@ export function SurgicalInstruments({ worldRef }: { worldRef: MutableRefObject<W
           );
           working = true;
           correctOverField = true;
+          updateFieldFromAction(phase?.id, progressRef.current / 100);
         }
         inCavityTool = true;
         tipFxColor = spec.accent;
@@ -2190,11 +2565,15 @@ export function SurgicalInstruments({ worldRef }: { worldRef: MutableRefObject<W
         const inCavity = isInCavity(workingTip);
         if (inCavity && correct) correctOverField = true;
 
-        // Bring a pinched tool in front of the belly -> it is "presented" at
-        // the wound. The trigger is intentionally forgiving; the assisted
-        // action inserts the working end the rest of the way.
-        const presented =
-          hand.present && hand.pinchClosed && isPresentedAtWound(anchor);
+        // A pinched tool is only "presented" when it hovers over the drape
+        // opening. The correct step additionally requires its working end to
+        // reach the recessed field; hovering flat above the belly is shown as
+        // an amber pre-aim cue but does not start the operation.
+        const presented = hand.present && hand.pinchClosed && isPresentedAtWound(anchor);
+        const aimedAtTissue =
+          hand.present && hand.pinchClosed && (inCavity || isAtWoundTarget(workingTip));
+        const canLock =
+          hand.present && hand.pinchClosed && (correct ? aimedAtTissue : presented);
 
         if (inCavity && hand.pinchClosed) {
           inCavityTool = true;
@@ -2206,19 +2585,17 @@ export function SurgicalInstruments({ worldRef }: { worldRef: MutableRefObject<W
           tipFxColor = spec.accent;
           activeTip.copy(workingTip);
         }
+        if (presented && correct && !aimedAtTissue && !assistRef.current) {
+          freeAction = `${spec.label}: uchini yara ichiga tushiring…`;
+        }
 
-        // Present the tool steadily at the wound -> briefly arm (visible
-        // pre-lock cue), then lock and perform the action automatically. The
-        // re-lock guard keeps the tool from repeating immediately until it
+        // Hold the aimed tool steady -> brief pre-lock cue -> locked automatic
+        // action. The re-lock guard prevents an immediate repeat until the tool
         // leaves the wound or is released.
-        if (!presented) {
+        if (!canLock) {
           assistExitRef.current[side] = false;
         }
-        if (
-          presented &&
-          !assistRef.current &&
-          !assistExitRef.current[side]
-        ) {
+        if (canLock && !assistRef.current && !assistExitRef.current[side]) {
           assistArmRef.current[side] += Math.min(dt, 0.1);
           if (assistArmRef.current[side] < ASSIST.armSeconds) {
             armingInfo = {
@@ -2251,6 +2628,9 @@ export function SurgicalInstruments({ worldRef }: { worldRef: MutableRefObject<W
             // monitor show the physiological response.
             errorCueAtRef.current = now + 1500;
             errorsRef.current += 1;
+            // A wrong instrument in the wound causes a small, visible bleed and
+            // a lasting bruise; the vitals react to this through field state.
+            registerTissueError();
             playCue('error');
           }
           assistRef.current = {
@@ -2286,6 +2666,7 @@ export function SurgicalInstruments({ worldRef }: { worldRef: MutableRefObject<W
               100,
               progressRef.current + Math.min(dt, 0.2) * 48,
             );
+            updateFieldFromAction(phase?.id, progressRef.current / 100);
           } else {
             freeAction = `${spec.label}: ${TOOL_ACTIONS[spec.id]}…`;
           }
@@ -2312,6 +2693,7 @@ export function SurgicalInstruments({ worldRef }: { worldRef: MutableRefObject<W
     if (progressRef.current >= 100 && phaseRef.current < SURGICAL_PHASES.length) {
       const phase = SURGICAL_PHASES[phaseRef.current];
       usedRef.current = [...usedRef.current, phase.instrument];
+      applyPhaseOutcome(phase?.id, getFieldState());
       playCue('success');
       if (heldSide) {
         heldRef.current[heldSide] = null;
@@ -2349,14 +2731,23 @@ export function SurgicalInstruments({ worldRef }: { worldRef: MutableRefObject<W
       heldIndex = null;
     }
 
-    // Proximity feedback: the instrument nearest an approaching hand glows and
-    // lifts slightly, so the pickup target is obvious even on a crowded tray.
+    // Proximity feedback: only the highlighted instrument glows and lifts while
+    // an operation is in progress, so the hand is drawn to the one that can
+    // actually be picked. Other tools stay visible but do not react.
+    const activePhase = SURGICAL_PHASES[Math.min(phaseRef.current, SURGICAL_PHASES.length - 1)];
+    const requiredIndex = activePhase
+      ? SURGICAL_INSTRUMENTS.findIndex((item) => item.id === activePhase.instrument)
+      : -1;
+    const procedureDone =
+      phaseRef.current >= SURGICAL_PHASES.length || getProcedureSnapshot().completed;
+    const selectableIndex = procedureDone ? -1 : requiredIndex;
     const hover = hoverRef.current;
     for (let i = 0; i < SURGICAL_INSTRUMENTS.length; i++) hover[i] = 0;
     for (const side of ['Left', 'Right'] as HandSide[]) {
       const hand = world.hands[side];
       if (!hand.present || heldRef.current[side] != null) continue;
       for (let i = 0; i < SURGICAL_INSTRUMENTS.length; i++) {
+        if (selectableIndex >= 0 && i !== selectableIndex) continue;
         if (heldRef.current.Left === i || heldRef.current.Right === i) continue;
         const home = SURGICAL_INSTRUMENTS[i].home;
         const palmDistance = instrumentReach(hand.position, home);
@@ -2369,32 +2760,39 @@ export function SurgicalInstruments({ worldRef }: { worldRef: MutableRefObject<W
     }
 
     // Return unused / released SURGICAL_INSTRUMENTS to their tray homes.
-    const activePhase = SURGICAL_PHASES[Math.min(phaseRef.current, SURGICAL_PHASES.length - 1)];
-    const requiredIndex = activePhase
-      ? SURGICAL_INSTRUMENTS.findIndex((item) => item.id === activePhase.instrument)
-      : -1;
-    const procedureDone = getProcedureSnapshot().completed;
     const requiredPulse = 0.5 + Math.sin(now * 0.004) * 0.5;
     for (let i = 0; i < SURGICAL_INSTRUMENTS.length; i++) {
+      const isHeld = heldRef.current.Left === i || heldRef.current.Right === i;
+      const required =
+        i === selectableIndex && !usedRef.current.includes(SURGICAL_INSTRUMENTS[i].id);
+      const inactive = !procedureDone && !required;
       const guide = guideMatsRef.current[i];
       if (guide) {
-        const isHeld = heldRef.current.Left === i || heldRef.current.Right === i;
-        const required =
-          i === requiredIndex && !procedureDone && !usedRef.current.includes(SURGICAL_INSTRUMENTS[i].id);
         guide.opacity = lerp(
           guide.opacity,
-          isHeld ? 0 : required ? 0.55 + requiredPulse * 0.35 : 0.34 + hover[i] * 0.6,
+          isHeld
+            ? 0
+            : required
+              ? 0.55 + requiredPulse * 0.35
+              : inactive
+                ? 0.12
+                : 0.34 + hover[i] * 0.6,
           0.16,
         );
         guide.color.set(
-          required ? '#7dd3fc' : hover[i] > 0.45 ? '#e0f7ff' : SURGICAL_INSTRUMENTS[i].accent,
+          required
+            ? '#7dd3fc'
+            : inactive
+              ? '#64748b'
+              : hover[i] > 0.45
+                ? '#e0f7ff'
+                : SURGICAL_INSTRUMENTS[i].accent,
         );
       }
       const guideMesh = guideMeshesRef.current[i];
       if (guideMesh) {
-        const required =
-          i === requiredIndex && !procedureDone && !usedRef.current.includes(SURGICAL_INSTRUMENTS[i].id);
-        const targetScale = 1 + hover[i] * 0.28 + (required ? 0.18 + requiredPulse * 0.12 : 0);
+        const targetScale =
+          (inactive ? 0.94 : 1) + hover[i] * 0.28 + (required ? 0.18 + requiredPulse * 0.12 : 0);
         guideMesh.scale.setScalar(lerp(guideMesh.scale.x, targetScale, 0.18));
       }
       if (heldRef.current.Left === i || heldRef.current.Right === i) continue;
@@ -2565,6 +2963,13 @@ export function SurgicalInstruments({ worldRef }: { worldRef: MutableRefObject<W
             : null;
       let message = phase?.instruction ?? 'Operatsiya yakunlandi.';
       let status: 'idle' | 'holding' | 'working' | 'complete' = 'idle';
+      const wrongToolHint =
+        !completed &&
+        !heldSpec &&
+        !assistSnapshot &&
+        now - wrongToolHintAtRef.current < 1600
+          ? `Bu bosqichda faqat ${phase?.instrumentLabel ?? 'ko‘rsatilgan asbob'} ni oling.`
+          : null;
       if (assistSnapshot) {
         status = 'working';
         message =
@@ -2582,6 +2987,8 @@ export function SurgicalInstruments({ worldRef }: { worldRef: MutableRefObject<W
       } else if (freeAction) {
         status = 'working';
         message = freeAction;
+      } else if (wrongToolHint) {
+        message = wrongToolHint;
       } else if (heldSpec) {
         status = 'holding';
         message =
@@ -2591,7 +2998,15 @@ export function SurgicalInstruments({ worldRef }: { worldRef: MutableRefObject<W
       }
       const progress = completed ? 100 : Math.round(progressRef.current);
       const current = getProcedureSnapshot();
+      const liveField = getFieldState();
+      const fieldChanged =
+        Math.abs(current.field.bleed - liveField.bleed) > 0.01 ||
+        Math.abs(current.field.exposure - liveField.exposure) > 0.01 ||
+        Math.abs(current.field.cleanliness - liveField.cleanliness) > 0.01 ||
+        Math.abs(current.field.trauma - liveField.trauma) > 0.01;
       if (
+        fieldChanged ||
+
         current.progress !== progress ||
         current.status !== status ||
         current.heldId !== (heldSpec?.id ?? null) ||

@@ -25,6 +25,7 @@ import { CoordinationPatient } from './CoordinationPatient';
 import { AnaesthesiaSetup, SurgicalDrape, SurgicalInstruments } from './SurgicalField';
 import { SurgicalOrganMonitor } from './SurgicalOrganMonitor';
 import { getProcedureSnapshot } from '../../simulation/procedure';
+import { getFieldState } from '../../simulation/fieldState';
 
 const OR_TARGET: [number, number, number] = [0.0, 0.24, 0.05];
 const BASE_FOV = 43;
@@ -274,6 +275,10 @@ function CameraRig({
     if (errorsNow > lastErrorsRef.current) shakeRef.current = 1;
     lastErrorsRef.current = errorsNow;
     shakeRef.current = Math.max(0, shakeRef.current - dt * 2.4);
+    // A bleeding or bruised field adds a very small hand-held tremor, so the
+    // patient's condition is felt through the camera as well as the monitor.
+    const field = getFieldState();
+    const tremor = field.bleed * 0.0022 + field.trauma * 0.0011;
 
     // Assisted in-cavity work: glide into a close-up of the wound, hold while
     // the instrument performs the action, then return to the previous view.
@@ -302,6 +307,11 @@ function CameraRig({
         // without pushing the camera into the hands.
         perspective.fov = THREE.MathUtils.lerp(perspective.fov, FOCUS_FOV, k);
         perspective.updateProjectionMatrix();
+        // Keep the recoil inside the close-up too; without this the locked
+        // action looked unnaturally steady after a wrong-tool error.
+        const t = clock.elapsedTime;
+        camera.position.x += Math.sin(t * 31) * 0.01 * shakeRef.current + Math.sin(t * 7) * tremor;
+        camera.position.y += Math.cos(t * 37) * 0.008 * shakeRef.current + Math.cos(t * 6) * tremor * 0.6;
         controls.update();
         return;
       }

@@ -40,3 +40,7 @@
    - BodyParts3D mushak yuzasi o‘rniga MakeHuman CC0 `hm08` inson tana modeli (`public/models/human/patient.glb`) ishlatiladi: haqiqiy UV, yuz/ko‘z/quloq/lab/kindik relyefi, yotgan holatda qo‘llar tananing yonida.
    - `src/utils/patientSkin.ts` teri rangi, qosh, yopiq ko‘z kipriklari, lab, areola, kindik, yod bilan tayyorlangan qorin maydoni va teri teshikchalarini 3D pozitsiyadan UV atlasga real vaqtda yozadi; UV tikuvlari ko‘rinmaydi.
    - Anesteziya aksessuarlari (bosh kapi, yopiq ko‘zga yopishqoq lenta, niqob, EKG elektrodlari, puls oksimetr, IV) o‘lchangan tana yuzasiga joylashtirildi; mushak/skelet/organ qatlamlari va 5 holat oqimi o‘zgarishsiz qoldi.
+- [x] **11-bosqich: Jarrohlik maydonining dinamik realizmi va asbob qulflash**
+   - `src/simulation/fieldState.ts` yara holatini (qonash, ochilish, tozalik, shikast) barcha 3D va UI qatlamlari uchun yagona manba qildi; noto‘g‘ri asbob qonash/ko‘karish qoldiradi, qisqich va salfetka uni kamaytiradi, vitallar va monitor shu holatga bog‘landi.
+   - Kesma bosqichma-bosqich teri → yog‘ → fassiya → mushak → pardani ochadi; retractor to‘qimalarni ajratadi, igna 6 ta alohida tish va tugun bilan yuradi, patologiya davolash jarayonida kichrayadi.
+   - Ko‘rsatilgan asbob faqat qo‘l yetib kelganda olinadi: boshqa asboblar stolda ko‘rinadi, lekin ularning halqalari xira va ularni chimchilab olish mumkin emas. Qo‘l noto‘g‘ri asbobga yaqinlashganda panel “Faqat shu asbob olinadi” deb eslatadi; keyingi bosqichda yangi ko‘rsatilgan asbob avtomatik tarzda yagona olinadigan asbobga aylanadi.

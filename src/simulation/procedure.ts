@@ -5,6 +5,7 @@ import {
   type ClinicalCase,
   type ClinicalPhase,
 } from '../data/clinicalCases';
+import { getFieldState, resetFieldState, type SurgicalFieldState } from './fieldState';
 
 export type SurgicalPhase = ClinicalPhase;
 
@@ -37,6 +38,8 @@ export interface ProcedureSnapshot {
   used: string[];
   /** Wrong-tool actions performed during this operation (drives patient vitals). */
   errors: number;
+  /** Mirror of the live wound condition, throttled with the other UI state. */
+  field: SurgicalFieldState;
   assist: ProcedureAssist | null;
   /** Cases already finished on this device (persisted in localStorage). */
   completedCaseIds: string[];
@@ -96,6 +99,7 @@ function persist() {
 function initialState(caseId: string): ProcedureSnapshot {
   const clinicalCase = getClinicalCase(caseId) ?? CLINICAL_CASES[0];
   SURGICAL_PHASES = clinicalCase.phases;
+  resetFieldState();
   return {
     caseId: clinicalCase.id,
     phaseIndex: 0,
@@ -107,6 +111,7 @@ function initialState(caseId: string): ProcedureSnapshot {
     completed: false,
     used: [],
     errors: 0,
+    field: { ...getFieldState() },
     assist: null,
     completedCaseIds,
   };
@@ -163,7 +168,9 @@ export function getRecommendedCaseId(): string | null {
 }
 
 export function updateProcedure(patch: Partial<ProcedureSnapshot>) {
-  snapshot = { ...snapshot, ...patch };
+  // The 3D engine writes the wound condition every frame; every UI emit should
+  // carry the latest copy so the panel, vitals and monitor never disagree.
+  snapshot = { ...snapshot, ...patch, field: { ...getFieldState() } };
   emit();
 }
 
@@ -207,6 +214,26 @@ export function resetProcedure() {
 
 export function useProcedureSnapshot() {
   return useSyncExternalStore(subscribeProcedure, getProcedureSnapshot, getProcedureSnapshot);
+}
+
+/**
+ * 0..1 progress of a named surgical step. Every case uses the same step ids in
+ * its own order, so wound/tissue animation can follow the operation itself
+ * instead of assuming a fixed instrument sequence.
+ */
+export function getPhaseFraction(
+  phaseId: string,
+  procedure: ProcedureSnapshot = getProcedureSnapshot(),
+): number {
+  const index = SURGICAL_PHASES.findIndex((phase) => phase.id === phaseId);
+  if (index < 0) return 1;
+  if (procedure.completed || procedure.phaseIndex > index) return 1;
+  if (procedure.phaseIndex < index) return 0;
+  return Math.max(0, Math.min(1, procedure.progress / 100));
+}
+
+export function getPhase(phaseId: string): ClinicalPhase | undefined {
+  return SURGICAL_PHASES.find((phase) => phase.id === phaseId);
 }
 
 // Dev-only introspection for headless verification probes. It exposes the real
