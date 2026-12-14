@@ -36,3 +36,7 @@
   - **Material, yorug'lik, kamera:** to'qima/metall/qo'lqop materiallari yaxshilandi, fokusli operatsion chiroq va qizil yara nuri qo'shildi, kamera yengil tebranish va xatoda orqaga siljish oladi.
   - **Ovoz:** `src/utils/audio.ts` WebAudio orqali asbob ovozi, monitor bipi, muvaffaqiyat/xato signallari; sozlamalardagi `sound` bilan yoqib/o'chiriladi.
   - To'liq klinik oqim (kirish → 7 qadam → natija → mini-tekshiruv → keyingi bemor) headless brauzerda tekshirildi: konsol xatolari yo'q.
+- [x] **10-bosqich: Haqiqiy odam terisi va yuzi (1:1 realizm)**
+   - BodyParts3D mushak yuzasi o‘rniga MakeHuman CC0 `hm08` inson tana modeli (`public/models/human/patient.glb`) ishlatiladi: haqiqiy UV, yuz/ko‘z/quloq/lab/kindik relyefi, yotgan holatda qo‘llar tananing yonida.
+   - `src/utils/patientSkin.ts` teri rangi, qosh, yopiq ko‘z kipriklari, lab, areola, kindik, yod bilan tayyorlangan qorin maydoni va teri teshikchalarini 3D pozitsiyadan UV atlasga real vaqtda yozadi; UV tikuvlari ko‘rinmaydi.
+   - Anesteziya aksessuarlari (bosh kapi, yopiq ko‘zga yopishqoq lenta, niqob, EKG elektrodlari, puls oksimetr, IV) o‘lchangan tana yuzasiga joylashtirildi; mushak/skelet/organ qatlamlari va 5 holat oqimi o‘zgarishsiz qoldi.

@@ -1173,7 +1173,7 @@ export function AnaesthesiaSetup() {
       new THREE.MeshPhysicalMaterial({
         color: '#c4e4ea',
         transparent: true,
-        opacity: 0.78,
+        opacity: 0.72,
         roughness: 0.28,
         clearcoat: 0.55,
         clearcoatRoughness: 0.3,
@@ -1188,6 +1188,10 @@ export function AnaesthesiaSetup() {
     () => new THREE.MeshStandardMaterial({ color: '#e5edf0', roughness: 0.55 }),
     [],
   );
+  const tapeMat = useMemo(
+    () => new THREE.MeshStandardMaterial({ color: '#efe9dc', roughness: 0.92, transparent: true, opacity: 0.82 }),
+    [],
+  );
 
   useEffect(
     () => () => {
@@ -1195,42 +1199,50 @@ export function AnaesthesiaSetup() {
       maskMat.dispose();
       strapMat.dispose();
       electrodeMat.dispose();
+      tapeMat.dispose();
     },
-    [capMat, maskMat, strapMat, electrodeMat],
+    [capMat, maskMat, strapMat, electrodeMat, tapeMat],
   );
 
   return (
     <group>
-      {/* Sterile surgical cap over the crown, leaving the face exposed */}
-      <mesh position={[-0.92, 0.441, 0]} scale={[0.048, 0.035, 0.088]} castShadow material={capMat}>
+      {/* Sterile surgical cap over the crown, leaving the face exposed. */}
+      <mesh position={[-0.915, 0.392, 0]} scale={[0.058, 0.034, 0.086]} castShadow material={capMat}>
         <sphereGeometry args={[1, 28, 20]} />
       </mesh>
-      <mesh position={[-0.884, 0.442, 0]} rotation={[0, Math.PI / 2, 0]} scale={[1, 0.62, 1]}>
+      <mesh position={[-0.875, 0.395, 0]} rotation={[0, Math.PI / 2, 0]} scale={[1, 0.6, 1]}>
         <torusGeometry args={[0.084, 0.006, 8, 30]} />
         <meshStandardMaterial color="#3f7a89" roughness={0.85} />
       </mesh>
 
-      {/* Anaesthesia face mask + head strap */}
-      <mesh position={[-0.805, 0.452, 0]} scale={[0.045, 0.023, 0.07]} castShadow material={maskMat}>
+      {/* Closed-eye protective tape (standard under general anaesthesia). */}
+      {[-0.036, 0.036].map((z) => (
+        <mesh key={`eye-tape-${z}`} position={[-0.8, 0.454, z]} rotation={[0.15, 0, 0]} material={tapeMat}>
+          <boxGeometry args={[0.018, 0.004, 0.038]} />
+        </mesh>
+      ))}
+
+      {/* Anaesthesia face mask over nose/mouth (face points +Y in world). */}
+      <mesh position={[-0.742, 0.456, 0]} scale={[0.052, 0.028, 0.062]} castShadow material={maskMat}>
         <sphereGeometry args={[1, 24, 18]} />
       </mesh>
-      <mesh position={[-0.805, 0.452, 0]} rotation={[0, Math.PI / 2, 0]} scale={[1, 0.58, 1]} material={strapMat}>
-        <torusGeometry args={[0.066, 0.005, 8, 28]} />
+      <mesh position={[-0.742, 0.456, 0]} rotation={[0, Math.PI / 2, 0]} scale={[1, 0.62, 1]} material={strapMat}>
+        <torusGeometry args={[0.062, 0.005, 8, 28]} />
       </mesh>
-      <mesh position={[-0.84, 0.446, 0]} rotation={[0, Math.PI / 2, 0]} scale={[1, 0.64, 1]} material={strapMat}>
-        <torusGeometry args={[0.09, 0.004, 8, 30]} />
+      <mesh position={[-0.79, 0.446, 0]} rotation={[0, Math.PI / 2, 0]} scale={[1, 0.66, 1]} material={strapMat}>
+        <torusGeometry args={[0.092, 0.004, 8, 30]} />
       </mesh>
-      <mesh position={[-0.782, 0.464, 0.088]} rotation={[Math.PI / 2, 0, 0]} material={strapMat}>
-        <cylinderGeometry args={[0.012, 0.012, 0.055, 12]} />
+      <mesh position={[-0.722, 0.468, 0.086]} rotation={[Math.PI / 2, 0, 0]} material={strapMat}>
+        <cylinderGeometry args={[0.012, 0.012, 0.05, 12]} />
       </mesh>
 
-      {/* Corrugated breathing circuit from the mask towards the anaesthesia machine */}
+      {/* Corrugated breathing circuit from the mask towards the anaesthesia machine. */}
       <Tube
         points={[
-          [-0.782, 0.464, 0.112],
-          [-0.82, 0.466, 0.14],
-          [-0.89, 0.456, 0.13],
-          [-0.98, 0.442, 0.01],
+          [-0.722, 0.47, 0.11],
+          [-0.78, 0.472, 0.14],
+          [-0.86, 0.458, 0.13],
+          [-0.96, 0.44, 0.01],
           [-1.03, 0.432, -0.22],
         ]}
         color="#bccbd1"
@@ -1238,25 +1250,25 @@ export function AnaesthesiaSetup() {
         segments={40}
       />
 
-      {/* ECG electrodes and leads on the exposed upper chest */}
+      {/* ECG electrodes and leads on the exposed upper chest. */}
       {[
         { z: -0.115, color: '#dc2626' },
         { z: 0.0, color: '#16a34a' },
         { z: 0.115, color: '#111827' },
       ].map((item, index) => (
-        <group key={`ecg-${index}`} position={[-0.535, 0.469, item.z]}>
+        <group key={`ecg-${index}`} position={[-0.545, 0.412, item.z]}>
           <mesh material={electrodeMat} castShadow>
-            <cylinderGeometry args={[0.019, 0.022, 0.007, 18]} />
+            <cylinderGeometry args={[0.019, 0.022, 0.006, 18]} />
           </mesh>
-          <mesh position={[0, 0.006, 0]}>
+          <mesh position={[0, 0.005, 0]}>
             <cylinderGeometry args={[0.008, 0.008, 0.004, 12]} />
             <meshStandardMaterial color={item.color} roughness={0.4} metalness={0.35} />
           </mesh>
           <Tube
             points={[
-              [-0.535, 0.474, item.z],
-              [-0.58, 0.478, item.z * 1.25],
-              [-0.625, 0.48, 0.28],
+              [-0.545, 0.416, item.z],
+              [-0.59, 0.42, item.z * 1.25],
+              [-0.635, 0.424, 0.28],
             ]}
             color={item.color}
             radius={0.0035}
@@ -1264,41 +1276,41 @@ export function AnaesthesiaSetup() {
           />
         </group>
       ))}
-      <mesh position={[-0.64, 0.482, 0.29]} rotation={[0, 0.3, 0.2]} material={electrodeMat} castShadow>
+      <mesh position={[-0.64, 0.426, 0.29]} rotation={[0, 0.3, 0.2]} material={electrodeMat} castShadow>
         <boxGeometry args={[0.05, 0.014, 0.032]} />
       </mesh>
 
-      {/* Pulse oximeter probe on the patient's right hand, resting by the side */}
-      <group position={[0.2, 0.463, 0.33]} rotation={[0, 0.4, 0.15]}>
+      {/* Pulse oximeter probe on the patient's right hand, resting by the side. */}
+      <group position={[-0.06, 0.358, 0.285]} rotation={[0, 0.2, 0.05]}>
         <mesh material={electrodeMat} castShadow>
-          <boxGeometry args={[0.045, 0.018, 0.03]} />
+          <boxGeometry args={[0.042, 0.016, 0.028]} />
         </mesh>
-        <mesh position={[0, 0.012, 0]}>
-          <boxGeometry args={[0.036, 0.006, 0.024]} />
+        <mesh position={[0, 0.01, 0]}>
+          <boxGeometry args={[0.032, 0.005, 0.022]} />
           <meshStandardMaterial color="#0ea5e9" emissive="#0ea5e9" emissiveIntensity={0.4} />
         </mesh>
       </group>
 
-      {/* IV line from the drip pole to the patient's left forearm */}
+      {/* IV line from the drip pole to the patient's left forearm. */}
       <Tube
         points={[
           [-1.23, 0.4, -0.82],
           [-1.08, 0.43, -0.7],
-          [-0.78, 0.46, -0.52],
-          [-0.38, 0.47, -0.4],
-          [0.05, 0.475, -0.34],
+          [-0.78, 0.44, -0.52],
+          [-0.42, 0.42, -0.4],
+          [-0.08, 0.37, -0.29],
         ]}
         color="#bfe3ea"
         radius={0.0045}
         segments={36}
       />
-      <group position={[0.11, 0.476, -0.33]} rotation={[0, 0.3, 0]}>
+      <group position={[-0.03, 0.368, -0.285]} rotation={[0.1, 0.3, 0]}>
         <mesh castShadow>
-          <boxGeometry args={[0.055, 0.008, 0.042]} />
+          <boxGeometry args={[0.05, 0.008, 0.038]} />
           <meshPhysicalMaterial color="#d8f1f5" transparent opacity={0.42} roughness={0.16} clearcoat={0.6} />
         </mesh>
-        <mesh position={[-0.018, 0.006, 0]} rotation={[0, 0, Math.PI / 2]}>
-          <cylinderGeometry args={[0.006, 0.008, 0.038, 8]} />
+        <mesh position={[-0.016, 0.005, 0]} rotation={[0, 0, Math.PI / 2]}>
+          <cylinderGeometry args={[0.006, 0.008, 0.034, 8]} />
           <meshStandardMaterial color="#6bb7c4" roughness={0.42} />
         </mesh>
       </group>

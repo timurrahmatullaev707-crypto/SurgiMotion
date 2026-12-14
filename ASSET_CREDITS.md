@@ -18,6 +18,11 @@
 - **Litsenziya:** **CC0 1.0 Universal** (public domain). Hech qanday atribut talab qilinmaydi; minnatdorchilik uchun keltirilmoqda.
 - **SurgiMotion 3D ichidagi foydalanish:** `Environment` orqali device, po‘lat asboblar, shisha va teri yuzalarida fizik jihatdan to‘g‘ri akslanish (reflection) va yumshoq studiya yorug‘ligi berish uchun 1K HDR sifatida ishlatiladi. Sahna fonida ko‘rsatilmaydi.
 
-## 4. Kompyuter Ko‘rishi va UI Kutubxonalari
+## 4. Haqiqiy Inson Teri Modeli (`public/models/human/patient.glb`)
+- **Manba:** MakeHuman Community — MakeHuman 1.2 `hm08` asosiy tana modeli (`base.obj`), © MakeHuman Team — **CC0 1.0 Universal** (public domain). https://www.makehumancommunity.org/
+- **SurgiMotion 3D ichidagi o‘zgarishlar:** `tools/build-patient.mjs` orqali faqat tana yuzasi ajratildi, qo‘llar operatsiya stoliga yaqinlashtirildi, oyoq va qorin yuzasi yotgan holatga moslashtirildi, skelet/anatomiya koordinata tizimiga o‘tqazildi va UV bilan GLB sifatida saqlandi.
+- **Teri teksturasi:** `src/utils/patientSkin.ts` model UV xaritasiga 3D fazoda teri rangi, kiprik/qosh, lab, kindik, areola va yod preparati izlarini real vaqtda yozadi; tashqi tasvir fayli talab qilinmaydi.
+
+## 5. Kompyuter Ko‘rishi va UI Kutubxonalari
 - **MediaPipe Tasks Vision (`@mediapipe/tasks-vision`) & `hand_landmarker.task` & WASM:** Apache License 2.0 (Google).
 - **React, Three.js, React Three Fiber, Drei, Tailwind CSS, Framer Motion, Lucide React:** MIT / ISC litsenziyalari.
