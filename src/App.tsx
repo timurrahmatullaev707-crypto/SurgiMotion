@@ -27,7 +27,6 @@ import { ConnectionBadge, Header } from './components/dashboard/Header';
 import { ResultsPanel } from './components/dashboard/ResultsPanel';
 import { StatusPanel } from './components/dashboard/StatusPanel';
 import { SurgicalProcedurePanel } from './components/training/SurgicalProcedurePanel';
-import { WelcomeScreen } from './components/dashboard/WelcomeScreen';
 import { ControlPanel } from './components/controls/ControlPanel';
 import { TrainingHUD } from './components/training/TrainingHUD';
 import { ClinicalCaseIntro } from './components/clinical/ClinicalCaseIntro';
@@ -64,7 +63,7 @@ const DEFAULT_LAYERS: Record<AnatomyLayerId, boolean> = {
 
 export default function App() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
-  const [mode, setMode] = useState<AppMode>('welcome');
+  const [mode, setMode] = useState<AppMode>('calibration');
   const [module, setModule] = useState<WorkspaceModule>('anatomy');
   const [controlMode, setControlMode] = useState<ControlMode>('camera');
   const [autoDemo, setAutoDemo] = useState(false);
@@ -129,7 +128,8 @@ export default function App() {
   const [quizAttempts, setQuizAttempts] = useState(0);
   const [quizFeedback, setQuizFeedback] = useState<'idle' | 'correct' | 'wrong'>('idle');
 
-  const previousMode = useRef<AppMode>('welcome');
+  const previousMode = useRef<AppMode>('calibration');
+  const entryCameraStartedRef = useRef(false);
 
   const stopDemo = useCallback(() => setAutoDemo(false), []);
   const { frameRef, status, start: startCamera, stop: stopCamera } = useHandTracker({
@@ -138,6 +138,14 @@ export default function App() {
     onFirstHands: stopDemo,
   });
   const { inputRef: manualRef, toggleMousePinch } = useManualInput(controlMode === 'manual', mouseHand);
+
+  // The app now opens straight into the camera stage. Ask for the webcam once
+  // on entry so the pupil lands in calibration instead of a menu.
+  useEffect(() => {
+    if (entryCameraStartedRef.current) return;
+    entryCameraStartedRef.current = true;
+    if (status.state === 'idle') void startCamera();
+  }, [startCamera, status.state]);
 
   const handleComplete = useCallback((metrics: SessionMetrics, score: ScoreBreakdown) => {
     setResults({ metrics, score });
@@ -238,12 +246,14 @@ export default function App() {
   };
 
   const closeCalibration = () => {
-    if (previousMode.current === 'welcome') {
-      stopCamera();
-      setMode('welcome');
-    } else {
-      setMode('running');
+    // Skipping the entry camera stage falls back to mouse control instead of
+    // returning to a menu that no longer exists.
+    if (previousMode.current === 'calibration') {
+      setControlMode('manual');
+      setMouseHand('Right');
+      setAutoDemo(false);
     }
+    setMode('running');
   };
 
   const finishCalibration = (next: CalibrationMap) => {
@@ -258,14 +268,6 @@ export default function App() {
     reset();
     resetProcedure();
     setRunning(true);
-    setMode('running');
-  };
-
-  const startAnatomyExplorer = () => {
-    setModule('anatomy');
-    setControlMode('camera');
-    setMouseHand(null);
-    setAutoDemo(false);
     setMode('running');
   };
 
@@ -547,9 +549,8 @@ export default function App() {
     }
   };
 
-  const showWelcome = mode === 'welcome';
   const showNoCameraHelp =
-    controlMode === 'camera' && !showWelcome && (status.state === 'denied' || status.state === 'error') && !autoDemo;
+    controlMode === 'camera' && mode === 'running' && (status.state === 'denied' || status.state === 'error') && !autoDemo;
 
   return (
     <div
@@ -730,7 +731,7 @@ export default function App() {
         )}
       </div>
 
-      {!showWelcome && module === 'coordination' && !clinicalOpen && !resultOpen && (
+      {mode !== 'calibration' && module === 'coordination' && !clinicalOpen && !resultOpen && (
         <TrainingHUD
           snapshot={snapshot}
           controlMode={controlMode}
@@ -744,13 +745,13 @@ export default function App() {
           onToggleFullscreen={() => void toggleFullscreen()}
         />
       )}
-      {!showWelcome && module !== 'coordination' && (
+      {mode !== 'calibration' && module !== 'coordination' && (
         <div className="pointer-events-auto absolute bottom-4 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-xl border border-white/10 bg-[#07142a]/85 px-3 py-2 text-center text-[11px] text-slate-300 shadow-glass backdrop-blur-xl">
           <span>Chap tugma: aylantirish · G‘ildirak: yaqinlashtirish · A’zoga bosing: ma’lumot va tekshiruv</span>
           <button onClick={() => setHelpOpen(true)} className="rounded-md border border-sky-400/25 bg-sky-400/10 px-2 py-1 text-sky-200">Yordam</button>
         </div>
       )}
-      {!showWelcome && <ConnectionBadge status={status} />}
+      {mode !== 'calibration' && <ConnectionBadge status={status} />}
 
       {/* Webcam UI Gesture Pointer */}
       {uiCursor.active && (
@@ -774,7 +775,7 @@ export default function App() {
             onStart={beginClinicalCase}
             onClose={() => {
               setClinicalOpen(false);
-              setMode('welcome');
+              setMode('calibration');
               setRunning(false);
               clinicalSessionRef.current = false;
             }}
@@ -801,7 +802,7 @@ export default function App() {
       </AnimatePresence>
 
       <AnimatePresence>
-        {assistantOpen && !showWelcome && (
+        {assistantOpen && mode !== 'calibration' && (
           <AnatomyAssistant
             context={{
               module,
@@ -853,17 +854,6 @@ export default function App() {
           </div>
         </div>
       )}
-
-      <AnimatePresence>
-        {showWelcome && (
-          <WelcomeScreen
-            onAnatomy={startAnatomyExplorer}
-            onCamera={openCalibration}
-            onClinical={openClinical}
-            onManual={startManual}
-          />
-        )}
-      </AnimatePresence>
 
       <AnimatePresence>
         {mode === 'calibration' && (

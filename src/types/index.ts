@@ -80,7 +80,7 @@ export interface TrainingObjectState {
   inTargetZone: boolean;
 }
 
-export type AppMode = 'welcome' | 'calibration' | 'running' | 'results';
+export type AppMode = 'calibration' | 'running' | 'results';
 export type ControlMode = 'camera' | 'manual';
 export type TrackingBackend = 'GPU' | 'CPU' | 'main' | 'none';
 export type CameraPreset = 'default' | 'closeup' | 'detail' | 'top' | 'cinematic';
